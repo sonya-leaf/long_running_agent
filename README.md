@@ -62,6 +62,9 @@ It is ignored by Git; never publish keys. To run an offline simulator, set
 HARNESS_FORCE_MOCK=1 for both worker and API. Experiments set this automatically.
 
 The server listens at localhost:7233; the HTTP API is localhost:8000.
+For local `make server` runs, Temporal persists workflow history in
+`./data/temporal-dev.db`. The database is ignored by Git; remove it while
+Temporal is stopped to start with an empty local history.
 The scheduler ID is `scheduler-literature`. Set `SCHEDULER_WORKFLOW_ID` only if
 an isolated scheduler is needed for an experiment. Scheduler limits and job
 configuration are captured in durable input.
