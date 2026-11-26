@@ -144,6 +144,33 @@ class JobRegistry:
                 "SELECT * FROM jobs ORDER BY created_iso").fetchall()
             return [dict(r) for r in rows]
 
+    @staticmethod
+    def _flag(value: bool | None) -> int | None:
+        """SQLite has no tri-state bool: keep None distinct from False."""
+        if value is None:
+            return None
+        return 1 if value else 0
+
+    def _append_delivery(self, event_id: str, job_id: str, event_type: str,
+                         payload: dict, received_iso: str, outcome: str,
+                         awaiting_approval: bool | None) -> int:
+        """Append one delivery row and keep the event's delivery_count in sync.
+        Caller holds the transaction and the connection lock."""
+        self._conn.execute(
+            "UPDATE events SET delivery_count = delivery_count + 1 WHERE event_id=?",
+            (event_id,))
+        attempt = self._conn.execute(
+            "SELECT COUNT(*) AS n FROM event_deliveries WHERE event_id=?", (event_id,)
+        ).fetchone()["n"]
+        cur = self._conn.execute(
+            "INSERT INTO event_deliveries (event_id, job_id, event_type, payload, "
+            "received_iso, outcome, attempt_no, awaiting_approval) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (event_id, job_id, event_type, json.dumps(payload), received_iso,
+             outcome, attempt + 1, self._flag(awaiting_approval)),
+        )
+        return int(cur.lastrowid)
+
     def log_event(self, event_id: str, job_id: str, event_type: str, payload: dict, received_iso: str, outcome: str) -> int:
         """Record one event delivery and return its delivery-log row id.
 
@@ -162,21 +189,10 @@ class JobRegistry:
                     (event_id, job_id, event_type, json.dumps(
                         payload), received_iso, outcome),
                 )
-                self._conn.execute(
-                    "UPDATE events SET delivery_count = delivery_count + 1 WHERE event_id=?", (
-                        event_id,)
-                )
-                attempt = self._conn.execute(
-                    "SELECT COUNT(*) AS n FROM event_deliveries WHERE event_id=?", (event_id,)
-                ).fetchone()["n"]
-                cur = self._conn.execute(
-                    "INSERT INTO event_deliveries (event_id, job_id, event_type, payload, received_iso, outcome, attempt_no, awaiting_approval) "
-                    "VALUES (?,?,?,?,?,?,?,?)",
-                    (event_id, job_id, event_type, json.dumps(
-                        payload), received_iso, outcome, attempt + 1, None),
-                )
+                did = self._append_delivery(
+                    event_id, job_id, event_type, payload, received_iso, outcome, None)
                 self._conn.commit()
-                return int(cur.lastrowid)
+                return did
             except Exception:
                 self._conn.rollback()
                 raise
@@ -232,45 +248,23 @@ class JobRegistry:
                         (event_id,),
                     ).fetchone()
                     prev_outcome = prev["outcome"] if prev else None
-                    self._conn.execute(
-                        "UPDATE events SET delivery_count = delivery_count + 1 WHERE event_id=?", (
-                            event_id,)
-                    )
-                    attempt = self._conn.execute(
-                        "SELECT COUNT(*) AS n FROM event_deliveries WHERE event_id=?", (event_id,)
-                    ).fetchone()["n"]
-                    cur = self._conn.execute(
-                        "INSERT INTO event_deliveries (event_id, job_id, event_type, payload, received_iso, outcome, attempt_no, awaiting_approval) "
-                        "VALUES (?,?,?,?,?,?,?,?)",
-                        (event_id, job_id, event_type, json.dumps(payload),
-                         received_iso, "delivering", attempt + 1,
-                         1 if canonical else (0 if canonical is False else None)),
-                    )
+                    did = self._append_delivery(
+                        event_id, job_id, event_type, payload, received_iso,
+                        "delivering", canonical)
                     self._conn.commit()
-                    return ("redelivery", int(cur.lastrowid), prev_outcome, canonical)
+                    return ("redelivery", did, prev_outcome, canonical)
                 self._conn.execute(
                     "INSERT INTO events (event_id, job_id, event_type, payload, received_iso, outcome, delivery_count, awaiting_approval) "
                     "VALUES (?,?,?,?,?,?,0,?)",
                     (event_id, job_id, event_type, json.dumps(
                         payload), received_iso, "delivering",
-                     1 if awaiting_approval else (0 if awaiting_approval is False else None)),
+                     self._flag(awaiting_approval)),
                 )
-                self._conn.execute(
-                    "UPDATE events SET delivery_count = delivery_count + 1 WHERE event_id=?", (
-                        event_id,)
-                )
-                attempt = self._conn.execute(
-                    "SELECT COUNT(*) AS n FROM event_deliveries WHERE event_id=?", (event_id,)
-                ).fetchone()["n"]
-                cur = self._conn.execute(
-                    "INSERT INTO event_deliveries (event_id, job_id, event_type, payload, received_iso, outcome, attempt_no, awaiting_approval) "
-                    "VALUES (?,?,?,?,?,?,?,?)",
-                    (event_id, job_id, event_type, json.dumps(payload),
-                     received_iso, "delivering", attempt + 1,
-                     1 if awaiting_approval else (0 if awaiting_approval is False else None)),
-                )
+                did = self._append_delivery(
+                    event_id, job_id, event_type, payload, received_iso,
+                    "delivering", awaiting_approval)
                 self._conn.commit()
-                return ("new", int(cur.lastrowid), None, awaiting_approval)
+                return ("new", did, None, awaiting_approval)
             except Exception:
                 self._conn.rollback()
                 raise

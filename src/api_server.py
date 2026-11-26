@@ -1,6 +1,8 @@
+import asyncio
 import dataclasses
 import json
 import os
+import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -9,7 +11,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from . import config, models
+from . import config, metrics, models
 from .registry import JobRegistry
 from .temporal_client import TemporalClient
 
@@ -136,7 +138,8 @@ def _spec_from_row(row: dict) -> models.JobSpec:
 
 
 # Replayed requests must not restart terminal or rejected jobs.
-_TERMINAL_OR_REJECTED = {s.value for s in models.TERMINAL_STATES} | {"REJECTED"}
+_TERMINAL_OR_REJECTED = {s.value for s in models.TERMINAL_STATES} | {
+    models.REJECTED_STATE}
 
 
 def _payload_matches(spec: models.JobSpec, req: CreateJobRequest) -> bool:
@@ -187,7 +190,7 @@ async def create_job(req: CreateJobRequest):
         adm = await _tc.get_admission(existing["job_id"])
         if adm == "rejected":
             return JSONResponse(status_code=429, content={
-                "job_id": existing["job_id"], "state": "REJECTED", "admitted": False,
+                "job_id": existing["job_id"], "state": models.REJECTED_STATE, "admitted": False,
                 "idempotent_replay": True, "admission": "rejected",
             })
         return JSONResponse(status_code=200, content={
@@ -236,7 +239,8 @@ async def create_job(req: CreateJobRequest):
         raise HTTPException(503, f"scheduler unavailable: {e}")
     admission = await _await_admission(job_id)
     if admission == "rejected":
-        _registry.update_status(job_id, "REJECTED", "queue limit exceeded")
+        _registry.update_status(
+            job_id, models.REJECTED_STATE, "queue limit exceeded")
         return JSONResponse(status_code=429, content={
             "error": "queue_limit_exceeded", "job_id": job_id, "admitted": False,
         })
@@ -250,8 +254,6 @@ async def create_job(req: CreateJobRequest):
 
 
 async def _await_admission(job_id: str, timeout_s: float = 4.0) -> str:
-    import asyncio
-
     loop = asyncio.get_event_loop()
     dl = loop.time() + timeout_s
     while loop.time() < dl:
@@ -259,16 +261,28 @@ async def _await_admission(job_id: str, timeout_s: float = 4.0) -> str:
         if adm in ("admitted", "rejected"):
             return adm
         await asyncio.sleep(0.05)
-    return "pending"  # abnormal: scheduler overloaded; fall back to accepted
+    return "pending"  # scheduler overloaded: neither accepted nor rejected
+
+
+def _merge_status(status: dict, row: dict) -> dict:
+    """Overlay the registry's observed timestamps and identity on the workflow's
+    authoritative status. The workflow owns state; the registry owns when each
+    transition was observed (created/started/completed)."""
+    merged = dict(status)
+    for key in ("created_iso", "started_iso", "completed_iso", "deadline_iso"):
+        merged[key] = row.get(key) or status.get(key) or ""
+    merged["job_class"] = row.get("job_class") or status.get("job_class")
+    merged["priority"] = row.get("priority", status.get("priority", 0))
+    return merged
 
 
 @app.get("/jobs/{job_id}")
 async def get_job(job_id: str):
     _require_app()
+    row = _registry.get(job_id)
     status = await _tc.get_job_status(job_id)
     if status:
-        return status
-    row = _registry.get(job_id)
+        return _merge_status(status, row) if row else status
     if not row:
         raise HTTPException(404, "job not found")
     return _row_to_status(row)
@@ -387,28 +401,22 @@ async def submit_event(job_id: str, req: EventRequest):
     return {"job_id": job_id, "event_id": event.event_id, "outcome": outcome, "state": state}
 
 
-async def _confirm_event(job_id: str, event_id: str, timeout_s: float = 1.5):
-    """Poll the workflow's recorded event-processing result. Returns the confirmed
-    outcome string, or None if the workflow has not reported it yet."""
-    import asyncio
-
+async def _confirm_event(job_id: str, event_id: str, tc: TemporalClient | None = None,
+                         timeout_s: float = 1.5):
+    """Poll the workflow's recorded processing result for an event. Returns the
+    confirmed outcome string, or None if the workflow has not reported it yet."""
+    tc = tc or _tc
     loop = asyncio.get_event_loop()
     dl = loop.time() + timeout_s
-    last = None
     while loop.time() < dl:
-        res = await _tc.get_event_result(job_id, event_id)
+        res = await tc.get_event_result(job_id, event_id)
         if res and res.get("outcome"):
-            last = res["outcome"]
-            # 'cancel_requested' / 'approved' etc. are recorded synchronously on
-            # signal handling; return as soon as a stable outcome is available.
-            return last
+            return res["outcome"]
         await asyncio.sleep(0.05)
-    return last
+    return None
 
 
 def _structured_event(outcome: str, event: models.ExternalEvent, tenant: str, state_before: str) -> None:
-    from src import metrics
-
     metrics.structured_log(
         kind="event", event_id=event.event_id, job_id=event.job_id, tenant_id=tenant,
         event_type=event.event_type, approval_id=(
@@ -419,10 +427,9 @@ def _structured_event(outcome: str, event: models.ExternalEvent, tenant: str, st
 
 @app.post("/jobs/{job_id}/cancel")
 async def cancel_job(job_id: str):
-    import uuid as _u
     return await submit_event(
         job_id,
-        EventRequest(event_id="cancel-" + _u.uuid4().hex,
+        EventRequest(event_id="cancel-" + uuid.uuid4().hex,
                      event_type=models.EventType.CANCEL.value, payload={}),
     )
 
@@ -449,22 +456,6 @@ def _row_to_status(row: dict) -> dict:
         "job_class": row.get("job_class"),
         "priority": row.get("priority"),
     }
-
-
-async def _confirm_outcome(tc: TemporalClient, job_id: str, event_id: str, timeout_s: float = 1.5):
-    """Poll the workflow's recorded event-processing result for a delivery. Returns
-    the confirmed outcome string, or None if the workflow has not reported it yet."""
-    import asyncio
-
-    loop = asyncio.get_event_loop()
-    dl = loop.time() + timeout_s
-    last = None
-    while loop.time() < dl:
-        res = await tc.get_event_result(job_id, event_id)
-        if res and res.get("outcome"):
-            return res["outcome"]
-        await asyncio.sleep(0.05)
-    return last
 
 
 async def _relay_once(tc: TemporalClient, registry: JobRegistry) -> bool:
@@ -495,7 +486,8 @@ async def _relay_once(tc: TemporalClient, registry: JobRegistry) -> bool:
         if not delivered:
             # Leave it pending until the workflow is running.
             continue
-        outcome = await _confirm_outcome(tc, d["job_id"], d["event_id"]) or "delivered"
+        outcome = await _confirm_event(
+            d["job_id"], d["event_id"], tc=tc) or "delivered"
         registry.update_delivery_outcome(d["id"], outcome)
         progressed = True
     return progressed
@@ -505,29 +497,30 @@ def _replay_outbox() -> None:
     """Startup outbox drain: deliver any event left in the outbox by a crash (before
     the signal, or after the signal but before the result was saved). A startup
     failure is non-fatal — the background relay keeps retrying with backoff."""
-    import asyncio
-
     try:
         asyncio.run(_relay_once(_tc, _registry))
     except Exception:
         pass
 
 
+def _scheduler_config() -> tuple[str, int, int, int]:
+    """Scheduling policy and limits are read once by the API process and captured as
+    durable scheduler input (the scheduler never reads mutable environment)."""
+    limits = config.SETTINGS.limits
+    return (
+        os.environ.get("POLICY", "fifo"),
+        int(os.environ.get("MAX_CONCURRENCY", str(limits.max_concurrency))),
+        int(os.environ.get("MAX_PER_USER", str(limits.max_per_user))),
+        int(os.environ.get("QUEUE_LIMIT", str(limits.queue_limit))),
+    )
+
+
 def _start_outbox_relay() -> None:
     """Retry pending outbox deliveries with bounded backoff."""
-    import threading
-
-    from . import config as _config
-
-    cfg = _config.SETTINGS
-    policy = os.environ.get("POLICY", "fifo")
-    mc = int(os.environ.get("MAX_CONCURRENCY", str(cfg.limits.max_concurrency)))
-    mpu = int(os.environ.get("MAX_PER_USER", str(cfg.limits.max_per_user)))
-    ql = int(os.environ.get("QUEUE_LIMIT", str(cfg.limits.queue_limit)))
+    policy, mc, mpu, ql = _scheduler_config()
+    cfg = config.SETTINGS
 
     def _run():
-        import asyncio
-
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         tc = None
@@ -557,17 +550,11 @@ def _start_outbox_relay() -> None:
 
 
 def run_api(port: int = 8000) -> None:
-    import asyncio
     import uvicorn
-
-    from .temporal_client import TemporalClient
 
     cfg = config.SETTINGS
     registry = JobRegistry()
-    policy = os.environ.get("POLICY", "fifo")
-    mc = int(os.environ.get("MAX_CONCURRENCY", str(cfg.limits.max_concurrency)))
-    mpu = int(os.environ.get("MAX_PER_USER", str(cfg.limits.max_per_user)))
-    ql = int(os.environ.get("QUEUE_LIMIT", str(cfg.limits.queue_limit)))
+    policy, mc, mpu, ql = _scheduler_config()
     tc = TemporalClient(
         cfg.temporal.host, cfg.temporal.namespace, cfg.temporal.task_queue,
         cfg.temporal.scheduler_workflow_id, policy, mc, mpu, ql,
@@ -581,7 +568,9 @@ def run_api(port: int = 8000) -> None:
     create_app(registry, tc, cfg.limits.default_deadline_seconds)
     _replay_outbox()  # deliver any event left in the outbox by a crash
     _start_outbox_relay()  # background relay: auto-deliver pending events (bounded backoff)
-    uvicorn.run(app, host="127.0.0.1", port=port)
+    # Loopback by default; containers bind 0.0.0.0 so the published port works.
+    host = os.environ.get("HARNESS_API_HOST", "127.0.0.1")
+    uvicorn.run(app, host=host, port=port)
 
 
 if __name__ == "__main__":

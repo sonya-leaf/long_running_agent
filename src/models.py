@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, is_dataclass
 from enum import StrEnum
 from typing import Optional
 
@@ -13,6 +13,10 @@ class JobState(StrEnum):
     TIMED_OUT = "TIMED_OUT"  # terminal, deadline exceeded
 
 
+# Admission rejection is tracked separately from the execution state machine:
+# a rejected job never becomes a workflow and never runs.
+REJECTED_STATE = "REJECTED"
+
 TERMINAL_STATES = {
     JobState.SUCCEEDED,
     JobState.FAILED,
@@ -22,16 +26,14 @@ TERMINAL_STATES = {
 
 
 def as_obj(value, cls):
-    import dataclasses
-
     if value is None:
         return None
     if isinstance(value, cls):
         return value
-    if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        value = dataclasses.asdict(value)
-    fields = {k: v for k, v in value.items() if k in cls.__dataclass_fields__}
-    return cls(**fields)
+    if is_dataclass(value) and not isinstance(value, type):
+        value = {f.name: getattr(value, f.name) for f in fields(value)}
+    known = {f.name for f in fields(cls)}
+    return cls(**{k: v for k, v in value.items() if k in known})
 
 
 class JobClass(StrEnum):
@@ -83,6 +85,8 @@ class JobStatus:
     job_id: str
     tenant_id: str
     state: str
+    job_class: str = JobClass.SHORT.value
+    priority: int = 0
     error: str = ""
     created_iso: str = ""
     started_iso: str = ""
@@ -91,6 +95,7 @@ class JobStatus:
     report_path: str = ""
     publication: str = ""
     pending_approval_id: str = ""
+    awaiting_approval: bool = False  # state == WAITING_EVENT and no decision fixed
     approvals: list = field(default_factory=list)
     dup_events: int = 0
     late_events: int = 0
@@ -200,7 +205,6 @@ class JobSnapshot:
     published: bool = False
     terminal_transitions: int = 0
     steps_executed: int = 0
-    events_since_continue: int = 0
     review_search_round: int = 0
 
 

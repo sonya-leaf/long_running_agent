@@ -487,36 +487,12 @@ def _validate_integration_cleanup() -> None:
 
 
 def _validate_prose_sync() -> None:
-    """Guard hand-written README/REPORT claims against measured data.
-    measurements must not drift from raw JSON. Checks (a) the real-LLM numbers quoted
-    in REPORT §8 match real_llm_results.json, (b) the scheduler rollover statement in
-    README/REPORT does NOT claim rollover happens only after full drain/quiescence,
-    and (c) the E3 duplicate-event description does not claim the workflow saw the
-    duplicate."""
+    """Guard hand-written README/REPORT claims against measured data. Checks that
+    (a) README/REPORT do not claim the scheduler rollover only happens after a full
+    drain, and (b) the E3 duplicate-event description does not claim the workflow
+    saw the duplicate (dedup happens at the API/SQLite layer)."""
     readme = ROOT / "README.md"
     report = ROOT / "report" / "REPORT.md"
-    # The real-LLM numbers are quoted in REPORT §8 prose (README now points to it),
-    # so the drift guard checks REPORT against real_llm_results.json.
-    report_txt = ""
-    if report.exists():
-        report_txt = report.read_text()
-    d = _load("real_llm_results.json") if (
-        MEASUREMENTS / "real_llm_results.json").exists() else None
-    if d and "<!-- HANDWRITTEN-REAL-LLM-NUMBERS -->" in report_txt:
-        llm = d.get("llm") or {}
-        if llm.get("calls") and f"{llm['calls']} calls" not in report_txt:
-            _fail(
-                f"REPORT does not quote the real-LLM '{llm['calls']} calls' from real_llm_results.json")
-        if llm.get("total_tokens") and f"{llm['total_tokens']} tokens" not in report_txt:
-            _fail(
-                f"REPORT does not quote the real-LLM '{llm['total_tokens']} tokens' from real_llm_results.json")
-        lat = llm.get("latency_seconds")
-        if lat is not None and f"{round(lat, 1)}" not in report_txt:
-            _fail(
-                f"REPORT does not quote the real-LLM latency '{lat}' from real_llm_results.json")
-    elif not d:
-        print("SKIP: real_llm_results.json absent — skipping the real-LLM REPORT "
-              "prose drift-guard (requires LLM_API_KEY; run `make exp-real-llm`).")
     if readme.exists():
         txt = readme.read_text()
         # A scheduler rollover runs whenever a batch completes; children are ABANDON

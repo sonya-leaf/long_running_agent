@@ -10,10 +10,15 @@ try:
 except Exception:
     pass
 
-# Tests can force the deterministic mock even when .env selects DeepSeek.
-_llm_provider = os.environ.get("LLM_PROVIDER", "mock")
-if os.environ.get("HARNESS_FORCE_MOCK", "0") in ("1", "true", "yes"):
-    _llm_provider = "mock"
+
+def _env_flag(name: str, default: str = "0") -> bool:
+    return os.environ.get(name, default).strip().lower() in ("1", "true", "yes")
+
+
+# Tests and experiments can force deterministic adapters even when .env selects
+# a real provider.
+FORCE_MOCK = _env_flag("HARNESS_FORCE_MOCK")
+_llm_provider = "mock" if FORCE_MOCK else os.environ.get("LLM_PROVIDER", "mock")
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = Path(os.environ.get("HARNESS_DATA_DIR", ROOT / "data"))
@@ -77,7 +82,7 @@ class Settings:
     llm_base_url: str = os.environ.get("LLM_BASE_URL", "https://api.deepseek.com")
     llm_api_key: str = os.environ.get("LLM_API_KEY", "")
     llm_model: str = os.environ.get("LLM_MODEL", "deepseek-chat")
-    search_provider: str = ("mock" if os.environ.get("HARNESS_FORCE_MOCK", "0") in ("1", "true", "yes")
+    search_provider: str = ("mock" if FORCE_MOCK
                             else os.environ.get("SEARCH_PROVIDER", "arxiv"))
     arxiv_max_results: int = int(os.environ.get("ARXIV_MAX_RESULTS", "5"))
 

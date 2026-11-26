@@ -2,11 +2,15 @@ import os
 import signal
 import socket
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PY = str(ROOT / ".venv" / "bin" / "python")
+# Prefer the project venv; inside a container/system Python fall back to the
+# interpreter that is already running (experiments spawn API/worker child processes).
+_VENV_PY = ROOT / ".venv" / "bin" / "python"
+PY = str(_VENV_PY) if _VENV_PY.exists() else sys.executable
 
 
 def _wait_http(port: int, timeout: float = 30.0) -> bool:
@@ -54,12 +58,17 @@ class Proc:
         self._remove_pidfile()
 
     def stop(self) -> None:
+        # Teardown is best-effort: a process the sandbox does not let us signal must
+        # not turn a successful run into a failure.
         if self.proc.poll() is None:
-            self.proc.terminate()
             try:
-                self.proc.wait(timeout=10)
+                self.proc.terminate()
+                try:
+                    self.proc.wait(timeout=10)
+                except Exception:
+                    self.proc.kill()
             except Exception:
-                self.proc.kill()
+                pass
         self._remove_pidfile()
 
 
@@ -69,6 +78,11 @@ def start_api(env: dict | None = None, port: int = 8000) -> Proc:
         if _port_free(port):
             break
         time.sleep(0.25)
+    if not _port_free(port):
+        # Never connect to a foreign process: its registry and scheduler would
+        # silently serve the "new" run with stale state.
+        raise RuntimeError(
+            f"port {port} is already in use (stale API?); set HARNESS_API_PORT to a free port")
     e = os.environ.copy()
     e.setdefault("HARNESS_API_PORT", str(port))
     e.update(env or {})
@@ -105,44 +119,71 @@ def terminate_scheduler(scheduler_id: str) -> None:
     time.sleep(1.0)
 
 
-def cleanup_task_queue(task_queue: str) -> None:
-    """Terminate every OPEN (running) workflow on a task queue (the ABANDON children)
-    and wait for the queue to drain to 0 running workflows. Used by experiment
-    teardown so no in-flight job survives after a run."""
+async def _terminate_task_queue(task_queue: str, scheduler_id: str | None = None,
+                                timeout: float = 20.0) -> int:
+    """Terminate the scheduler and every workflow on a task queue, then return the
+    number still running after the drain window (0 on success)."""
+    import asyncio
+
+    from temporalio.client import Client
+
+    from .config import TemporalConfig
+
+    client = await Client.connect(
+        TemporalConfig.host, namespace=TemporalConfig.namespace)
+    q = f"TaskQueue = '{task_queue}' AND ExecutionStatus = 'Running'"
+    if scheduler_id:
+        try:
+            await client.get_workflow_handle(scheduler_id).terminate(
+                reason="teardown")
+        except Exception:
+            pass
+    try:
+        async for exec in client.list_workflows(query=q):
+            try:
+                await client.get_workflow_handle(exec.id).terminate(
+                    reason="teardown")
+            except Exception:
+                pass
+    except Exception:
+        pass
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        running = 0
+        try:
+            async for _ in client.list_workflows(query=q):
+                running += 1
+        except Exception:
+            running = -1  # list failed; re-check next iteration
+        if running == 0:
+            return 0
+        await asyncio.sleep(0.5)
+    try:
+        n = 0
+        async for _ in client.list_workflows(query=q):
+            n += 1
+        return n
+    except Exception:
+        return -1
+
+
+def terminate_task_queue(task_queue: str, scheduler_id: str | None = None,
+                         timeout: float = 20.0) -> int:
     if not task_queue:
-        return
+        return 0
     try:
         import asyncio
 
-        from temporalio.client import Client
-
-        from .config import TemporalConfig
-
-        async def _go():
-            client = await Client.connect(TemporalConfig.host, namespace=TemporalConfig.namespace)
-            q = f"TaskQueue = '{task_queue}' AND ExecutionStatus = 'Running'"
-            try:
-                async for exec in client.list_workflows(query=q):
-                    try:
-                        await client.get_workflow_handle(exec.id).terminate(reason="experiment teardown")
-                    except Exception:
-                        pass
-            except Exception:
-                pass
-            for _ in range(20):
-                n = 0
-                try:
-                    async for exec in client.list_workflows(query=q):
-                        n += 1
-                except Exception:
-                    n = -1
-                if n == 0:
-                    return
-                await asyncio.sleep(0.5)
-
-        asyncio.run(_go())
+        return asyncio.run(_terminate_task_queue(
+            task_queue, scheduler_id=scheduler_id, timeout=timeout))
     except Exception:
-        pass
+        return -1
+
+
+def cleanup_task_queue(task_queue: str) -> None:
+    """Terminate every running workflow on a task queue (the ABANDON children)
+    after an experiment. Best-effort: teardown must never fail the run."""
+    terminate_task_queue(task_queue)
 
 
 def kill_leftovers() -> None:

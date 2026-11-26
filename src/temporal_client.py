@@ -111,4 +111,3 @@ class TemporalClient:
     async def cancel_queued(self, job_id: str) -> None:
         await self.ensure_scheduler()
         await self.client.get_workflow_handle(self.scheduler_id).signal("cancel_queued", job_id)
-

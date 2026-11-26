@@ -13,7 +13,6 @@ from . import models
 # activity boundaries; mark them pass-through so workflow validation's sandbox
 # does not reject their import-time side effects.
 with workflow.unsafe.imports_passed_through():
-    from . import agent
     from .activities import (
         literature_step,
         publish_step,
@@ -177,11 +176,19 @@ class ResearchJobWorkflow:
             job_id=self.spec.job_id if self.spec else "",
             tenant_id=self.spec.tenant_id if self.spec else "",
             state=self.state,
+            job_class=self.spec.job_class if self.spec else models.JobClass.SHORT.value,
+            priority=self.spec.priority if self.spec else 0,
             error=self.error,
+            created_iso=self.spec.created_iso if self.spec else "",
             deadline_iso=self._deadline.isoformat() if self._deadline else "",
             report_path=self.report_path,
             publication=self.publication,
             pending_approval_id=self.pending_approval.approval_id if self.pending_approval else "",
+            awaiting_approval=bool(
+                self.pending_approval
+                and self.approval_decision is None
+                and not self.cancel_requested
+                and self.state == models.JobState.WAITING_EVENT.value),
             approvals=list(self.approvals),
             dup_events=self.dup_events,
             late_events=self.late_events,
@@ -224,9 +231,11 @@ class ResearchJobWorkflow:
         self._check_deadline()
 
     def _cfg(self) -> models.WorkflowConfig:
-        # self.cfg is the durable snapshot captured at workflow creation; if it is
-        # somehow unset (direct start without input) fall back to current settings.
-        return self.cfg or models.WorkflowConfig.from_settings()
+        # Workflow code must never read environment/config: it is non-deterministic
+        # and the sandbox forbids importing it. The scheduler passes the durable
+        # config as input; the dataclass defaults are the workflow-safe fallback
+        # (reached by a signal that arrives before run()).
+        return self.cfg or models.WorkflowConfig()
 
     def _count_step(self) -> None:
         # Count logical agent steps and enforce the global MAX_STEPS cap (from the
@@ -289,8 +298,9 @@ class ResearchJobWorkflow:
         except Exception:  # parent gone; best-effort
             pass
 
-    async def _maybe_pause(self, step: str) -> None:
-        # Hold a durable workflow boundary for the restart experiment.
+    async def _step_boundary_pause(self) -> None:
+        # Hold a durable workflow boundary for the restart experiment. The pause is
+        # applied after plan_search, where the experiment kills the worker.
         delay = self._cfg().step_boundary_delay_seconds
         if delay > 0:
             await asyncio.sleep(delay)
@@ -304,7 +314,9 @@ class ResearchJobWorkflow:
         elif cfg is not None:
             self.cfg = models.as_obj(cfg, models.WorkflowConfig)
         else:
-            self.cfg = models.WorkflowConfig.from_settings()
+            # Direct start without input: use deterministic dataclass defaults, never
+            # the process environment (workflow code must stay sandbox-safe).
+            self.cfg = models.WorkflowConfig()
         if snap:
             # Restore the phase and completed results after continue_as_new.
             self._restore_snapshot(spec)
@@ -325,8 +337,6 @@ class ResearchJobWorkflow:
 
         try:
             outcome = await self._main(delay)
-        except workflow.ContinueAsNewError:
-            raise  # compact the history: re-raise so Temporal starts the new run
         except _Cancelled:
             outcome, self.error = models.JobState.CANCELLED.value, "cancelled"
         except _DeadlineExceeded:
@@ -336,8 +346,6 @@ class ResearchJobWorkflow:
                 models.JobState.FAILED.value,
                 f"max steps exceeded ({self._cfg().max_steps})",
             )
-        except agent.PermanentError as e:
-            outcome, self.error = models.JobState.FAILED.value, f"permanent error: {e}"
         except ActivityError as e:
             cause = getattr(e, "cause", None)
             ctype = getattr(cause, "type", None)
@@ -363,7 +371,7 @@ class ResearchJobWorkflow:
         while True:
             if self.phase == self._PHASE_APPROVAL:
                 self._maybe_continue()
-                approval = await self._await_approval(delay)
+                approval = await self._await_approval()
                 if approval == models.JobState.CANCELLED.value:
                     return models.JobState.CANCELLED.value
                 if approval == models.JobState.FAILED.value:  # rejected
@@ -404,7 +412,7 @@ class ResearchJobWorkflow:
             if self.phase == self._PHASE_PLAN:
                 self.literature = await self._exec(
                     literature_step, self.spec, "plan_search", {}, delay)
-                await self._maybe_pause("plan_search")
+                await self._step_boundary_pause()
                 self.phase = self._PHASE_SEARCH
             elif self.phase == self._PHASE_SEARCH:
                 found = await self._exec(search_step, self.spec,
@@ -471,8 +479,6 @@ class ResearchJobWorkflow:
             published=self.published,
             terminal_transitions=self.terminal_transitions,
             steps_executed=self.steps_executed,
-            # Count only signals delivered after this rollover.
-            events_since_continue=0,
         )
 
     def _restore_snapshot(self, snap) -> None:
@@ -506,32 +512,44 @@ class ResearchJobWorkflow:
         self.published = snap.published
         self.terminal_transitions = snap.terminal_transitions
         self.steps_executed = snap.steps_executed
-        self._events_since_continue = snap.events_since_continue
+        # A rollover compacts history, so the pressure counter restarts at zero.
+        self._events_since_continue = 0
 
-    async def _await_approval(self, delay: float) -> str:
-        self.state = models.JobState.WAITING_EVENT.value
-        self.pending_approval = models.ApprovalRequest(
-            approval_id=f"{self.spec.job_id}:approval:1", job_id=self.spec.job_id,
-            draft_summary=self.report[:200], created_iso=_now().isoformat(),
-        )
-        await self._exec(record_status, self.spec.job_id, models.JobState.WAITING_EVENT.value, "", "", "")
-        # Release the scheduler slot while waiting (waiting != executing).
-        await self._notify_parent("job_waiting", self.spec.job_id)
-
-        remaining = self._remaining().total_seconds()
-        if remaining <= 0:
-            raise _DeadlineExceeded()
-        try:
-            await workflow.wait_condition(
-                lambda: self.approval_received or self.cancel_requested
-                or self._events_since_continue >= self._cfg().max_events_per_job,
-                timeout=remaining,
-                timeout_summary="wait-for-approval",
+    def _ensure_pending_approval(self) -> models.ApprovalRequest:
+        # Created once per job: the approval_id is the correlation key and must not
+        # change when the workflow resumes after continue_as_new.
+        if self.pending_approval is None:
+            self.pending_approval = models.ApprovalRequest(
+                approval_id=f"{self.spec.job_id}:approval:1", job_id=self.spec.job_id,
+                draft_summary=self.report[:200], created_iso=_now().isoformat(),
             )
-        except asyncio.TimeoutError:
-            raise _DeadlineExceeded() from None
-        # Compact history if too many events arrive during the approval wait.
-        self._maybe_continue()
+        return self.pending_approval
+
+    async def _await_approval(self) -> str:
+        # A resumed run may already carry a decision (or a cancellation): never go
+        # back to WAITING_EVENT in that case, and never regenerate the approval id.
+        if self.approval_decision is None and not self.cancel_requested:
+            self.state = models.JobState.WAITING_EVENT.value
+            self._ensure_pending_approval()
+            await self._exec(record_status, self.spec.job_id, models.JobState.WAITING_EVENT.value, "", "", "")
+            # Release the scheduler slot while waiting (waiting != executing).
+            await self._notify_parent("job_waiting", self.spec.job_id)
+
+            remaining = self._remaining().total_seconds()
+            if remaining <= 0:
+                raise _DeadlineExceeded()
+            try:
+                await workflow.wait_condition(
+                    lambda: self.approval_received or self.cancel_requested
+                    or self._events_since_continue >= self._cfg().max_events_per_job,
+                    timeout=remaining,
+                    timeout_summary="wait-for-approval",
+                )
+            except asyncio.TimeoutError:
+                raise _DeadlineExceeded() from None
+            # Compact history if too many events arrive during the approval wait.
+            self._maybe_continue()
+
         if self.cancel_requested:
             return models.JobState.CANCELLED.value
         if self.approval_decision != "approve":
@@ -632,7 +650,7 @@ class SchedulerWorkflow:
         # A rejected job never enters the dispatch structures.
         if spec.job_id in self.rejected_ids:
             self.admission[spec.job_id] = "rejected"
-            await self._run_scheduler_activity(record_status, spec.job_id, "REJECTED", "rejected at admission", "", "")
+            await self._run_scheduler_activity(record_status, spec.job_id, models.REJECTED_STATE, "rejected at admission", "", "")
             return
         # The API waits for this durable admission decision before responding.
         if self.queue_limit and self._active_total() >= self.queue_limit:
@@ -640,7 +658,7 @@ class SchedulerWorkflow:
             self.rejected_ids[spec.job_id] = True
             self.admission[spec.job_id] = "rejected"
             self._bound_admission()
-            await self._run_scheduler_activity(record_status, spec.job_id, "REJECTED", "queue limit exceeded", "", "")
+            await self._run_scheduler_activity(record_status, spec.job_id, models.REJECTED_STATE, "queue limit exceeded", "", "")
             return
         self.job_specs[spec.job_id] = spec
         self.job_user[spec.job_id] = spec.tenant_id
@@ -806,6 +824,8 @@ class SchedulerWorkflow:
     async def job_done(self, job_id: str) -> None:
         if self._defer_if_not_ready("job_done", job_id):
             return
+        if job_id not in self.job_specs:
+            return  # duplicate or late completion signal: already accounted for
         if job_id in self.running:
             self._decrement(job_id)
         self.resume_pending.pop(job_id, None)
@@ -911,18 +931,12 @@ class SchedulerWorkflow:
                     self.running_per_user[u] = n
 
     def _dispatchable(self) -> bool:
-        # True iff _dispatch would grant/signal/start something.
-        for jid in self.resume_pending:
-            u = self.job_user.get(jid)
-            if jid in self.running:
-                return True  # holds a slot, can proceed immediately
-            if len(self.running) < self.max_concurrency and self.running_per_user.get(u, 0) < self.max_per_user:
-                return True
-        if len(self.running) < self.max_concurrency:
-            for u in self.pending:
-                if self.pending[u] and self.running_per_user.get(u, 0) < self.max_per_user:
-                    return True
-        return False
+        # True iff _dispatch would grant/signal/start something. Held-slot resumes
+        # need no new capacity; every other candidate is validated by the same
+        # picker used for dispatch (single source of policy/capacity rules).
+        if any(jid in self.running for jid in self.resume_pending):
+            return True
+        return self._pick_next() is not None
 
     async def _cancel_not_started(self, job_id: str) -> None:
         # Cancel a job that was picked for dispatch but has a durable cancel intent
@@ -1101,17 +1115,23 @@ class SchedulerWorkflow:
                 self.pending.pop(user, None)
         self.pending_ids.discard(jid)
 
+    def _enqueued_at(self, jid: str) -> datetime:
+        # _now() is workflow-safe but only available inside a workflow run; avoid
+        # evaluating it when the timestamp is present (keeps pure picker unit-tests).
+        ts = self.enqueued_at.get(jid)
+        return ts if ts is not None else _now()
+
     def _pick_next(self) -> tuple[str, str, str] | None:
         """Pick a slot-consuming new or resumed job under FIFO or fair policy."""
         if len(self.running) >= self.max_concurrency:
             return None
 
-        def _cands(u: str) -> list[tuple[object, str, str]]:
-            out = [(self.enqueued_at.get(jid, _now()), jid, "new")
+        def _cands(u: str) -> list[tuple[datetime, str, str]]:
+            out = [(self._enqueued_at(jid), jid, "new")
                    for jid in self.pending.get(u, [])]
             for jid in self.resume_pending:
                 if self.job_user.get(jid) == u and jid not in self.running:
-                    out.append((self.enqueued_at.get(jid, _now()), jid, "resume"))
+                    out.append((self._enqueued_at(jid), jid, "resume"))
             return out
 
         users = sorted(
@@ -1151,4 +1171,3 @@ class SchedulerWorkflow:
             _, jid, kind = min(cands, key=lambda c: (c[0], c[1]))
             return (kind, u, jid)
         return None
-

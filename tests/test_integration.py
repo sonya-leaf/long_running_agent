@@ -1,3 +1,4 @@
+import os
 import threading
 import time
 import uuid
@@ -6,7 +7,8 @@ import pytest
 
 from src.api_client import HarnessClient
 
-BASE = "http://127.0.0.1:8000"
+BASE = os.environ.get("HARNESS_API_BASE") or (
+    f"http://127.0.0.1:{os.environ.get('HARNESS_API_PORT', '8000')}")
 TERMINAL = ("SUCCEEDED", "FAILED", "CANCELLED", "TIMED_OUT")
 
 

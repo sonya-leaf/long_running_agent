@@ -66,6 +66,53 @@ The scheduler ID is `scheduler-literature`. Set `SCHEDULER_WORKFLOW_ID` only if
 an isolated scheduler is needed for an experiment. Scheduler limits and job
 configuration are captured in durable input.
 
+## Docker (single host)
+
+The image is pinned to Python 3.13.5 and installs requirements.txt; the Temporal
+server image is pinned to 1.32.2. One command starts the Temporal dev server, the
+HTTP API and the worker:
+
+```sh
+make docker-up      # docker compose up -d --build (plain docker run if Compose is absent)
+curl -X POST http://127.0.0.1:8000/jobs \
+  -H 'Content-Type: application/json' \
+  -d '{"tenant_id":"alice","idempotency_key":"docker-1","request":"Evaluation methods for retrieval augmented generation"}'
+make docker-logs    # follow api + worker + temporal logs
+make docker-down    # stop, keeping persisted state
+```
+
+If the Docker daemon cannot reach Docker Hub, build from a mirror by overriding the
+base images: `PYTHON_IMAGE=<mirror>/library/python:3.13.5-slim-bookworm \
+TEMPORAL_IMAGE=<mirror>/temporalio/temporal:1.32.2 make docker-up`.
+
+Ports: API 8000, Temporal gRPC 7233, Temporal UI http://localhost:8233. The API
+and worker share the `harness-data` volume (SQLite registry, publication keys,
+delivery outbox and report files), so container restarts preserve state; Temporal
+history — the authoritative workflow state — lives in the `temporal-data` volume.
+
+The default stack uses deterministic mock adapters (`HARNESS_FORCE_MOCK=1`,
+`SEARCH_PROVIDER=mock`). For a real-model run, export `HARNESS_FORCE_MOCK=0`,
+`LLM_PROVIDER=deepseek`, `LLM_API_KEY=…` and `SEARCH_PROVIDER=arxiv` before
+`make docker-up`. Variables are read from the shell or `.env` and are never baked
+into the image; `.env` is excluded from the build context.
+
+Experiments and the integration suite run in a one-off container that starts its
+own API and worker and writes artifacts to ./data and ./report:
+
+```sh
+make docker-integration
+make docker-exp-failures
+make docker-exp-events
+make docker-exp-load
+make docker-exp-validate
+make docker-report-gen
+```
+
+Changing `MAX_CONCURRENCY`, `MAX_PER_USER` or `QUEUE_LIMIT` in compose only takes
+effect for a newly created scheduler: the scheduler captures its limits as durable
+workflow input. Run `make docker-reset` (deletes both volumes) or terminate the
+`scheduler-literature` workflow afterwards.
+
 ## API
 
 Create a job:

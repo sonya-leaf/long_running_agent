@@ -1,12 +1,19 @@
 .PHONY: setup server worker api test lint test-unit test-integration integration-suite \
   exp-failures exp-events exp-load exp-reject exp-contention exp-sustained exp-sustained-fairness \
-  exp-real-llm exp-validate report-gen report clean
+  exp-real-llm exp-validate report-gen report clean \
+  docker-build docker-up docker-ps docker-logs docker-down docker-reset docker-temporal \
+  docker-test docker-integration docker-exp-failures docker-exp-events docker-exp-load \
+  docker-exp-validate docker-report-gen
 
 # Experiment processes share the local API port and must run sequentially.
 .NOTPARALLEL: report
 
 VENV := .venv/bin/python
 REQ  := requirements.txt
+
+# Docker Compose when the plugin exists, plain `docker run` otherwise; both use
+# the same image, network and volume names.
+DOCKER := ./scripts/docker_stack.sh
 
 ## Setup: create venv + install pinned deps
 setup:
@@ -95,3 +102,52 @@ report: exp-failures exp-events exp-load exp-reject exp-contention exp-sustained
 clean:
 	rm -rf data .pytest_cache .ruff_cache
 	find src experiments tests -type d -name __pycache__ -prune -exec rm -rf {} +
+
+## --- Docker (single host: Temporal dev server + API + worker) ---
+
+docker-build:
+	$(DOCKER) build
+
+docker-up:
+	$(DOCKER) up
+
+docker-ps:
+	$(DOCKER) ps
+
+docker-logs:
+	$(DOCKER) logs
+
+## Stop the stack, keeping the SQLite registry and Temporal history volumes.
+docker-down:
+	$(DOCKER) down
+
+## Stop the stack and delete all persisted state (use after changing limits: the
+## scheduler's configuration is captured when its workflow is created).
+docker-reset:
+	$(DOCKER) reset
+
+## Temporal only, waiting until it is healthy (for the one-off commands).
+docker-temporal:
+	$(DOCKER) temporal
+
+docker-test:
+	$(DOCKER) test tests/test_unit.py tests/test_literature.py -q
+
+## Full integration suite in a one-off container (starts its own API + worker).
+docker-integration: docker-temporal
+	$(DOCKER) exp tests.run_integration_suite
+
+docker-exp-failures: docker-temporal
+	$(DOCKER) exp experiments.run_failures
+
+docker-exp-events: docker-temporal
+	$(DOCKER) exp experiments.run_events
+
+docker-exp-load: docker-temporal
+	$(DOCKER) exp experiments.run_load --both --seeds 1,2,3
+
+docker-exp-validate: docker-temporal
+	$(DOCKER) exp experiments.validate_results
+
+docker-report-gen: docker-temporal
+	$(DOCKER) exp experiments.report_gen

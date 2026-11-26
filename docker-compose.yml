@@ -1,0 +1,99 @@
+# Single-host deployment: Temporal dev server + API + worker, all on one network.
+# `docker compose up -d --build` starts the whole harness with deterministic mock
+# adapters; set HARNESS_FORCE_MOCK=0, LLM_PROVIDER=deepseek and LLM_API_KEY to use
+# the real model (see README).
+name: long-running-agent
+
+x-app: &app
+  image: long-running-agent:local
+  build:
+    context: .
+    dockerfile: Dockerfile
+    args:
+      PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.13.5-slim-bookworm}
+  init: true
+  environment: &app-env
+    TEMPORAL_HOST: temporal:7233
+    TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE:-default}
+    TEMPORAL_TASK_QUEUE: ${TEMPORAL_TASK_QUEUE:-research-agent}
+    SCHEDULER_WORKFLOW_ID: ${SCHEDULER_WORKFLOW_ID:-scheduler-literature}
+    HARNESS_DATA_DIR: /app/data
+    # Containers must bind all interfaces for the published port to work.
+    HARNESS_API_HOST: 0.0.0.0
+    HARNESS_FORCE_MOCK: ${HARNESS_FORCE_MOCK:-1}
+    SEARCH_PROVIDER: ${SEARCH_PROVIDER:-mock}
+    LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+    LLM_API_KEY: ${LLM_API_KEY:-}
+    LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
+    LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com}
+    MAX_CONCURRENCY: ${MAX_CONCURRENCY:-4}
+    MAX_PER_USER: ${MAX_PER_USER:-2}
+    QUEUE_LIMIT: ${QUEUE_LIMIT:-40}
+    MAX_STEPS: ${MAX_STEPS:-40}
+    DEFAULT_DEADLINE_SECONDS: ${DEFAULT_DEADLINE_SECONDS:-600}
+  volumes:
+    # SQLite registry, publication keys, delivery outbox and report files are shared
+    # by API and worker, and survive container restarts.
+    - harness-data:/app/data
+  depends_on:
+    temporal:
+      condition: service_healthy
+  restart: unless-stopped
+
+services:
+  temporal:
+    # Dev server with a file-backed store so workflow history (the authoritative job
+    # state) survives `docker compose restart`. Override TEMPORAL_IMAGE to use a
+    # registry mirror.
+    image: ${TEMPORAL_IMAGE:-temporalio/temporal:1.32.2}
+    command:
+      - server
+      - start-dev
+      - --ip
+      - 0.0.0.0
+      - --port
+      - "7233"
+      - --ui-port
+      - "8233"
+      - --db-filename
+      - /data/temporal.db
+    ports:
+      - "7233:7233"   # gRPC API used by the app and by the temporal CLI
+      - "8233:8233"   # web UI: http://localhost:8233
+    volumes:
+      - temporal-data:/data
+    healthcheck:
+      test: ["CMD", "temporal", "operator", "cluster", "health", "--address", "127.0.0.1:7233"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+    restart: unless-stopped
+
+  api:
+    <<: *app
+    command: ["python", "-m", "src.api_server"]
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), 2).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  worker:
+    <<: *app
+    command: ["python", "-m", "src.worker"]
+
+volumes:
+  # Fixed names so plain `docker run` (scripts/docker_stack.sh) and Compose share
+  # the same persisted state.
+  harness-data:
+    name: long-running-agent-harness-data
+  temporal-data:
+    name: long-running-agent-temporal-data
+
+networks:
+  default:
+    name: long-running-agent-net

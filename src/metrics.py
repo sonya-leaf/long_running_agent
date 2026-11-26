@@ -2,6 +2,7 @@ import json
 import time
 
 from .config import DATA_DIR
+from .models import REJECTED_STATE
 
 LOG_FILE = DATA_DIR / "correlated.log"
 STRUCTURED_LOG = DATA_DIR / "structured.log"
@@ -71,7 +72,7 @@ def compute_metrics(jobs: list[dict], work_by_user: dict | None = None) -> dict:
             created_times.append(created)
             completed_times.append(completed)
         status = j.get("status")
-        if status == "REJECTED":
+        if status == REJECTED_STATE:
             rejected += 1
         if status in ("TIMED_OUT",):
             expired += 1

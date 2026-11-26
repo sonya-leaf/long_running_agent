@@ -8,7 +8,6 @@ REPORT = ROOT / "report" / "REPORT.md"
 
 USERS = ["alice", "bob", "carol"]
 GROUPS = [f"{u}:{c}" for u in USERS for c in ("short", "long")]
-LOAD_RUNS = [f"{p}_seed{s}" for p in ("fifo", "fair") for s in (1, 2, 3)]
 
 
 def _load(name):
@@ -18,7 +17,7 @@ def _load(name):
     return json.loads(p.read_text())
 
 
-def _mean(xs, key=None):
+def _mean(xs):
     vals = [x for x in xs if x is not None]
     return round(sum(vals) / len(vals), 3) if vals else None
 
@@ -46,18 +45,18 @@ def load_tables() -> str:
         xs = [d[f"{pol}_seed{s}"]["overall"] for s in (1, 2, 3)]
         rows[pol] = xs
     for label, key in metrics:
-        lines.append(f"| {label} | {_fmt(_mean([x[key] for x in rows['fifo']], lambda v: v))} | "
-                     f"{_fmt(_mean([x[key] for x in rows['fair']], lambda v: v))} |")
+        lines.append(f"| {label} | {_fmt(_mean([x[key] for x in rows['fifo']]))} | "
+                     f"{_fmt(_mean([x[key] for x in rows['fair']]))} |")
     # scalars that live on the run dict, not overall
     for label, key in [("Max queue length (observed)", "max_queue_len"),
                        ("Max oldest-queued age (s)", "max_oldest_queued_age"),
                        ("Scheduler rollover_count", "rollover_count")]:
-        fifo = _mean([d[f"fifo_seed{s}"].get(key) for s in (1, 2, 3)], lambda v: v)
-        fair = _mean([d[f"fair_seed{s}"].get(key) for s in (1, 2, 3)], lambda v: v)
+        fifo = _mean([d[f"fifo_seed{s}"].get(key) for s in (1, 2, 3)])
+        fair = _mean([d[f"fair_seed{s}"].get(key) for s in (1, 2, 3)])
         lines.append(f"| {label} | {_fmt(fifo, 1 if key != 'rollover_count' else 0)} | "
                      f"{_fmt(fair, 1 if key != 'rollover_count' else 0)} |")
-    rej = _mean([x["rejected"] for x in rows["fifo"]], lambda v: v)
-    exp = _mean([x["expired"] for x in rows["fifo"]], lambda v: v)
+    rej = _mean([x["rejected"] for x in rows["fifo"]])
+    exp = _mean([x["expired"] for x in rows["fifo"]])
     lines.append(
         f"| Rejected (HTTP 429) / expired | {_fmt(rej, 0)} / {_fmt(exp, 0)} | — |")
     lines.append("| Concurrency violations | 0 | 0 |")
@@ -68,14 +67,14 @@ def load_tables() -> str:
         for u in USERS:
             vals = [(d[f"{pol}_seed{s}"].get("processed_work_share_by_user")
                      or {}).get(u) for s in (1, 2, 3)]
-            out[u] = _mean(vals, lambda v: v)
+            out[u] = _mean(vals)
         return "/".join(_fmt(out[u], 3) for u in USERS)
     lines.append(
         f"| **Processed-work share** alice / bob / carol | {share('fifo')} | {share('fair')} |")
     # Mean steady -> burst -> recovery values per policy.
 
     def phase(key):
-        return {p: _mean([d[f"{p}_seed{s}"].get("phases", {}).get(key) for s in (1, 2, 3)], lambda v: v)
+        return {p: _mean([d[f"{p}_seed{s}"].get("phases", {}).get(key) for s in (1, 2, 3)])
                 for p in ("fifo", "fair")}
     ph = {k: phase(k) for k in ("steady_max_queue", "burst_max_queue")}
     lines.append(
@@ -106,7 +105,7 @@ def load_tables() -> str:
             n = sum(b.get("n_wait", 0) for b in bg)
             p95 = [b.get("wait_p95") for b in bg if b.get("wait_p95") is not None]
             mx = [b.get("wait_max") for b in bg if b.get("wait_max") is not None]
-            row[pol] = (n, _mean(p95, lambda v: v), _mean(mx, lambda v: v))
+            row[pol] = (n, _mean(p95), _mean(mx))
         lines.append(f"| {g} | {row['fifo'][0]} | {_fmt(row['fifo'][1])} | {_fmt(row['fifo'][2])} | "
                      f"{row['fair'][0]} | {_fmt(row['fair'][1])} | {_fmt(row['fair'][2])} |")
     return "\n".join(lines) + "\n"

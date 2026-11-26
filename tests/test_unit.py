@@ -1,5 +1,4 @@
 import asyncio
-import dataclasses
 import math
 
 from src import metrics, models
@@ -225,28 +224,21 @@ def test_outbox_relay_delivers_and_confirms(tmp_path):
 
 
 def test_max_steps_enforced():
-    import src.config as config
-
     # Instantiate without the constructor, which touches the workflow event loop.
     wf = object.__new__(workflows.ResearchJobWorkflow)
     wf.steps_executed = 0
-    wf.cfg = None  # force _cfg() to fall back to (patched) config.SETTINGS
-    orig = config.SETTINGS
-    low = dataclasses.replace(
-        orig, limits=dataclasses.replace(orig.limits, max_steps=3))
-    config.SETTINGS = low
+    # The cap comes from the durable workflow config passed at creation; workflow
+    # code never reads process settings (that is not sandbox-safe).
+    wf.cfg = models.WorkflowConfig(max_steps=3)
+    for _ in range(3):
+        wf._count_step()
+    assert wf.steps_executed == 3
     try:
-        for _ in range(3):
-            wf._count_step()
-        assert wf.steps_executed == 3
-        try:
-            wf._count_step()
-            assert False, "expected _StepsExceeded"
-        except workflows._StepsExceeded:
-            pass
-        assert wf.steps_executed == 4  # the exceeding step is still counted
-    finally:
-        config.SETTINGS = orig
+        wf._count_step()
+        assert False, "expected _StepsExceeded"
+    except workflows._StepsExceeded:
+        pass
+    assert wf.steps_executed == 4  # the exceeding step is still counted
 
 
 def _sch():
@@ -386,6 +378,8 @@ def test_scheduler_active_total_counts_waiting():
     assert wf._active_total() == 3
     assert wf._pending_total() == 1  # only the queued one
     assert wf._waiting_count() == 1
+
+
 def test_scheduler_restore_fresh_start_dict():
     """ensure_scheduler passes a fresh-state dict; _restore must handle it (empty
     operational state, no crash)."""
@@ -590,6 +584,97 @@ def test_job_snapshot_roundtrip():
     assert wf2.review_search_round == 1
     # the rollover resets the history-pressure counter (history was just compacted)
     assert wf2._events_since_continue == 0
+
+
+def test_job_status_includes_identity_and_awaiting(monkeypatch):
+    """The workflow status query must expose the job identity required by the task
+    (job_id, tenant_id, creation time, job_class, deadline) and whether the job is
+    actually awaiting an approval, not merely in WAITING_EVENT."""
+    from types import SimpleNamespace
+
+    from datetime import datetime, timezone
+
+    wf = workflows.ResearchJobWorkflow()
+    wf.spec = models.JobSpec(
+        job_id="j1", tenant_id="u1", job_class="long", priority=0,
+        created_iso="2026-01-01T00:00:00+00:00")
+    wf._deadline = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    wf.state = models.JobState.WAITING_EVENT.value
+    wf.pending_approval = models.ApprovalRequest(
+        approval_id="j1:approval:1", job_id="j1", draft_summary="draft",
+        created_iso="2026-01-01T00:00:00+00:00")
+    monkeypatch.setattr(
+        workflows.workflow, "info", lambda: SimpleNamespace(run_id="run-1"))
+
+    st = wf.get_status()
+    assert st.created_iso == "2026-01-01T00:00:00+00:00"
+    assert st.job_class == "long"
+    assert st.tenant_id == "u1"
+    assert st.awaiting_approval is True
+
+    # Once a decision is fixed the job is no longer awaiting an approval, even if
+    # the state field has not yet advanced past WAITING_EVENT.
+    wf.approval_decision = "approve"
+    assert wf.get_status().awaiting_approval is False
+
+
+def test_pending_approval_correlation_is_stable(monkeypatch):
+    """A job that rolls over its history (continue_as_new) while waiting must keep
+    the same approval_id: the approval request is created once, not regenerated
+    with a new timestamp on every resume."""
+    from datetime import datetime, timezone
+
+    fixed = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr(workflows, "_now", lambda: fixed)
+    wf = workflows.ResearchJobWorkflow()
+    wf.spec = models.JobSpec(job_id="j1", tenant_id="u1")
+    wf.report = "# Draft"
+    first = wf._ensure_pending_approval()
+    second = wf._ensure_pending_approval()
+    assert first is second
+    assert first.approval_id == "j1:approval:1"
+    assert first.created_iso == fixed.isoformat()
+
+
+def test_scheduler_job_done_is_idempotent(monkeypatch):
+    """A duplicated job_done signal must not double-count completed work or release
+    the same slot twice (internal signals are at-least-once across restarts)."""
+    from datetime import datetime, timezone
+
+    fixed = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    monkeypatch.setattr(workflows, "_now", lambda: fixed)
+    wf = _sch()
+    wf._ready = True
+    wf.job_specs["j1"] = models.JobSpec(job_id="j1", tenant_id="u1")
+    wf.job_user["j1"] = "u1"
+    wf.job_mode["j1"] = "running"
+    wf.running = {"j1"}
+    wf.running_per_user = {"u1": 1}
+
+    asyncio.run(wf.job_done("j1"))
+    asyncio.run(wf.job_done("j1"))  # duplicate delivery
+    assert wf.completed_total == 1
+    assert wf.running == set() and wf.running_per_user == {}
+    assert "j1" not in wf.job_specs
+
+
+def test_api_status_merges_registry_timestamps():
+    """GET /jobs/{id} returns the authoritative workflow state plus the registry's
+    observed creation/start/completion timestamps and job identity."""
+    from src.api_server import _merge_status
+
+    status = {"job_id": "j1", "state": "RUNNING", "created_iso": "",
+              "started_iso": "", "completed_iso": "", "deadline_iso": ""}
+    row = {"job_id": "j1", "created_iso": "2026-01-01T00:00:00+00:00",
+           "started_iso": "2026-01-01T00:00:01+00:00", "completed_iso": "",
+           "deadline_iso": "2026-01-01T00:10:00+00:00", "job_class": "short",
+           "priority": 0}
+    merged = _merge_status(status, row)
+    assert merged["state"] == "RUNNING"
+    assert merged["created_iso"] == "2026-01-01T00:00:00+00:00"
+    assert merged["started_iso"] == "2026-01-01T00:00:01+00:00"
+    assert merged["job_class"] == "short"
+    assert merged["deadline_iso"] == "2026-01-01T00:10:00+00:00"
 
 
 def test_scheduler_bound_admission_evicts_rejected():

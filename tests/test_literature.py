@@ -31,12 +31,12 @@ def test_literature_pipeline_and_snapshot(monkeypatch, follow_up):
             calls.append(operation)
             return await execute(llm, operation, wf.spec.request, data)
 
-        async def pause(step):
+        async def pause():
             pass
 
         monkeypatch.setattr(wf, "_exec", activity)
         monkeypatch.setattr(wf, "_check_boundary", lambda: None)
-        monkeypatch.setattr(wf, "_maybe_pause", pause)
+        monkeypatch.setattr(wf, "_step_boundary_pause", pause)
         await wf._literature_main(0)
         assert wf.phase == wf._PHASE_APPROVAL
         assert calls.count("search") == (3 if follow_up else 1)
