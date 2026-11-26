@@ -1,0 +1,246 @@
+{
+  "scenario": "literature_summary",
+  "E1_approve_on_time": {
+    "state": "SUCCEEDED",
+    "transition_seconds": 0.061,
+    "publications": 1,
+    "terminal": "SUCCEEDED"
+  },
+  "E2_no_approval_timeout": {
+    "state": "TIMED_OUT",
+    "error": "deadline exceeded"
+  },
+  "E3_duplicate_event": {
+    "state": "SUCCEEDED",
+    "publications": 1,
+    "approvals_recorded": 1,
+    "duplicate_api_outcome": "deduplicated",
+    "workflow_dup_events": 0,
+    "dedup_table_rows_for_event": 1,
+    "delivery_log_rows_for_event": 2,
+    "attempt_numbers": [
+      1,
+      2
+    ]
+  },
+  "E4_approval_after_cancel": {
+    "before": "CANCELLED",
+    "after_approval": "CANCELLED",
+    "publications": 0,
+    "terminal_immutable": true,
+    "late_event_outcome": [
+      "cancel_requested",
+      "ignored_terminal"
+    ]
+  },
+  "E5_race": {
+    "state": "CANCELLED",
+    "publications": 0
+  },
+  "E6_restart_while_waiting": {
+    "state_after_restart": "WAITING_EVENT",
+    "deadline_preserved": true,
+    "correlation_preserved": true,
+    "final": "SUCCEEDED",
+    "publications": 1
+  },
+  "E7_race_with_barrier": {
+    "final_state": "SUCCEEDED",
+    "pre_race_state": "RUNNING",
+    "pre_race_non_terminal": true,
+    "valid_terminal": true,
+    "terminal_transitions": 1,
+    "publications": 1,
+    "publications_single_or_none": true,
+    "deadline_elapsed_during_race": true,
+    "deadline_iso": "2026-11-25T20:52:15.294781+00:00",
+    "steps_before_race": 7,
+    "steps_executed_at_terminal": 7,
+    "step_completion_during_race": true,
+    "state_after_late_mutation_attempts": "SUCCEEDED",
+    "terminal_immutable": true,
+    "api_outcomes": [
+      [
+        "approve",
+        "ignored_decision_fixed"
+      ],
+      [
+        "cancel",
+        "cancel_requested"
+      ],
+      [
+        "deadline",
+        "elapsed-at-2026-11-25T20:52:15.294781+00:00"
+      ]
+    ],
+    "timestamps_since_race": {
+      "approve_at": 0.001,
+      "cancel_at": 0.002,
+      "deadline_at": 0.001,
+      "deadline_elapsed_at": 1.951,
+      "terminal_transition_at": 6.075
+    }
+  },
+  "E8_literal_three_way_race": {
+    "pre_race_state": "WAITING_EVENT",
+    "pre_race_awaiting_no_decision": true,
+    "final_state": "CANCELLED",
+    "valid_terminal": true,
+    "exactly_one_terminal": true,
+    "terminal_transitions": 1,
+    "publications": 0,
+    "publications_single_or_none": true,
+    "publications_match_state": true,
+    "approve_outcome": "approved",
+    "cancel_outcome": "cancel_requested",
+    "concurrent_requests": true,
+    "deadline_elapsed_during_race": false,
+    "state_after_late_mutation_attempts": "CANCELLED",
+    "terminal_immutable": true,
+    "timestamps_since_race": {
+      "approve_at": 0.001,
+      "cancel_at": 0.001,
+      "deadline_at": 0.0,
+      "terminal_transition_at": 0.135
+    }
+  },
+  "event_to_terminal_latency": {
+    "metric": "event_to_transition",
+    "n": 31,
+    "p50": 0.087,
+    "p95": 0.126,
+    "max": 0.132,
+    "all": [
+      0.061,
+      0.048,
+      0.07,
+      0.132,
+      0.084,
+      0.076,
+      0.083,
+      0.124,
+      0.084,
+      0.085,
+      0.095,
+      0.086,
+      0.104,
+      0.118,
+      0.085,
+      0.08,
+      0.084,
+      0.087,
+      0.084,
+      0.089,
+      0.085,
+      0.128,
+      0.087,
+      0.087,
+      0.096,
+      0.118,
+      0.105,
+      0.079,
+      0.104,
+      0.087,
+      0.096
+    ]
+  },
+  "cancel_to_stop_latency": {
+    "metric": "cancel_to_stop",
+    "n": 30,
+    "p50": 0.126,
+    "p95": 0.302,
+    "max": 0.325,
+    "all": [
+      0.29,
+      0.29,
+      0.298,
+      0.297,
+      0.129,
+      0.118,
+      0.139,
+      0.118,
+      0.266,
+      0.097,
+      0.122,
+      0.121,
+      0.084,
+      0.047,
+      0.284,
+      0.295,
+      0.09,
+      0.127,
+      0.079,
+      0.124,
+      0.277,
+      0.089,
+      0.088,
+      0.325,
+      0.086,
+      0.268,
+      0.305,
+      0.08,
+      0.078,
+      0.295
+    ]
+  },
+  "cancel_to_terminal_latency": {
+    "metric": "cancel_to_terminal",
+    "n": 30,
+    "p50": 0.168,
+    "p95": 0.339,
+    "max": 0.368,
+    "all": [
+      0.34,
+      0.313,
+      0.335,
+      0.329,
+      0.142,
+      0.125,
+      0.146,
+      0.187,
+      0.291,
+      0.102,
+      0.128,
+      0.164,
+      0.116,
+      0.094,
+      0.315,
+      0.325,
+      0.137,
+      0.173,
+      0.136,
+      0.171,
+      0.306,
+      0.094,
+      0.093,
+      0.368,
+      0.091,
+      0.299,
+      0.337,
+      0.133,
+      0.083,
+      0.339
+    ]
+  },
+  "redeliveries_total": 1,
+  "incomplete_deliveries": 0,
+  "event_metrics": {
+    "total": 78,
+    "by_outcome": {
+      "approved": 36,
+      "deduplicated": 1,
+      "ignored_decision_fixed": 2,
+      "cancel_requested": 34,
+      "ignored_terminal": 5
+    },
+    "delivered": 70,
+    "duplicate": 1,
+    "deduplicated_events": 1,
+    "late": 2,
+    "invalid": 0,
+    "terminal_events": 5,
+    "cancelled_while_queued": 0,
+    "redeliveries": 1,
+    "terminal_mutations": 0
+  }
+}

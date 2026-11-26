@@ -1,0 +1,124 @@
+{
+  "scenario": "literature_summary",
+  "provider": "deepseek",
+  "model": "deepseek-chat",
+  "state": "SUCCEEDED",
+  "publication": "job-a98353dc29bb",
+  "search": {
+    "provider": "arxiv",
+    "review_rounds": 0,
+    "papers_reviewed": 4,
+    "verdict": "ready",
+    "reason": "All four supplied abstracts/texts address RAG evaluation methods or evaluation frameworks (Ragas, MIRAGE, OmniEval) plus one RAG application with ROUGE-based evaluation; together they cover reference-free metrics, benchmark-based component evaluation, and domain-specific multi-stage evaluation, which is sufficient to summarize coverage for the request. Evidence is limited to paper text/abstracts supplied; no external claims.",
+    "assessments": [
+      {
+        "affiliation": null,
+        "assessment_confidence": 0.0,
+        "baselines": [],
+        "datasets": [],
+        "domain": null,
+        "evidence_notes": "",
+        "evidence_strength": null,
+        "has_ab_test": null,
+        "has_ablation": null,
+        "id": "2309.15217v2",
+        "mechanism_overlap": null,
+        "source_url": "https://arxiv.org/pdf/2309.15217v2",
+        "title": "Ragas: Automated Evaluation of Retrieval Augmented Generation"
+      },
+      {
+        "affiliation": null,
+        "assessment_confidence": 0.0,
+        "baselines": [],
+        "datasets": [],
+        "domain": null,
+        "evidence_notes": "",
+        "evidence_strength": null,
+        "has_ab_test": null,
+        "has_ablation": null,
+        "id": "2411.18583v1",
+        "mechanism_overlap": null,
+        "source_url": "https://arxiv.org/pdf/2411.18583v1",
+        "title": "Automated Literature Review Using NLP Techniques and LLM-Based Retrieval-Augmented Generation"
+      },
+      {
+        "affiliation": null,
+        "assessment_confidence": 0.0,
+        "baselines": [],
+        "datasets": [],
+        "domain": null,
+        "evidence_notes": "",
+        "evidence_strength": null,
+        "has_ab_test": null,
+        "has_ablation": null,
+        "id": "2402.13178v2",
+        "mechanism_overlap": null,
+        "source_url": "https://arxiv.org/pdf/2402.13178v2",
+        "title": "Benchmarking Retrieval-Augmented Generation for Medicine"
+      },
+      {
+        "affiliation": null,
+        "assessment_confidence": 0.0,
+        "baselines": [],
+        "datasets": [],
+        "domain": null,
+        "evidence_notes": "",
+        "evidence_strength": null,
+        "has_ab_test": null,
+        "has_ablation": null,
+        "id": "2412.13018v2",
+        "mechanism_overlap": null,
+        "source_url": "https://arxiv.org/pdf/2412.13018v2",
+        "title": "OmniEval: An Omnidirectional and Automatic RAG Evaluation Benchmark in Financial Domain"
+      }
+    ],
+    "rejected_attempts": []
+  },
+  "llm": {
+    "calls": 3,
+    "prompt_tokens": 46129,
+    "completion_tokens": 1950,
+    "total_tokens": 48079,
+    "latency_seconds": 17.689,
+    "per_call": [
+      {
+        "provider": "deepseek",
+        "base_url": "https://api.deepseek.com",
+        "model": "deepseek-chat",
+        "authenticated": true,
+        "prompt_tokens": 61,
+        "completion_tokens": 30,
+        "latency": 1.633
+      },
+      {
+        "provider": "deepseek",
+        "base_url": "https://api.deepseek.com",
+        "model": "deepseek-chat",
+        "authenticated": true,
+        "prompt_tokens": 22652,
+        "completion_tokens": 737,
+        "latency": 5.149
+      },
+      {
+        "provider": "deepseek",
+        "base_url": "https://api.deepseek.com",
+        "model": "deepseek-chat",
+        "authenticated": true,
+        "prompt_tokens": 23416,
+        "completion_tokens": 1183,
+        "latency": 10.907
+      }
+    ]
+  },
+  "evidence": {
+    "authenticated_request": true,
+    "real_output_confirmed": true,
+    "mock_difference": true,
+    "mock_signature": "# Related work (simulated)"
+  },
+  "approval_to_terminal_seconds": 0.675,
+  "report_path": "/Users/a.d.nikiforova/Public/ITMO/MyStudy/Agent/long_running_agent/data/real_llm-a026a79f4d/reports/job-a98353dc29bb.md",
+  "report_preview": "## Scope and search limitations\n\nThis summary covers the four supplied papers, only one of which proposes a general RAG evaluation framework. Two others are domain-specific benchmarks, and one is an application paper with indirect evaluation relevance. No search budget exhaustion was flagged, so no ",
+  "cost": null,
+  "cost_reason": "not computed: the DeepSeek API response carries no cost metadata and pricing is tier/region dependent; per-call prompt/completion tokens are recorded so cost can be derived given a known rate"
+}

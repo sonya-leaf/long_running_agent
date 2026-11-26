@@ -1,0 +1,26 @@
+[project]
+name = "research-agent-harness"
+version = "0.1.0"
+description = "Long-running Temporal harness for arXiv related-work retrieval and summarization"
+requires-python = ">=3.11"
+dependencies = [
+    "temporalio==1.36.1",
+    "fastapi==0.165.0",
+    "uvicorn==0.54.0",
+    "httpx==0.28.1",
+    "pydantic==2.14.4",
+    "pypdf==7.1.1",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["src"]
+
+[tool.autopep8]
+# PEP8 style: whitespace/indentation/blank-line/line-length fixes only (safe set,
+# no import reordering / comparison rewriting). Enforced by `make lint`.
+max_line_length = 88
+select = "E1,E2,E3,E401,E501,E502,W1,W2,W3"
