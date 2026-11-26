@@ -5,6 +5,28 @@ from src import metrics, models
 from src import workflows
 
 
+def test_swagger_request_examples_match_readme():
+    from src.api_server import CreateJobRequest, EventRequest
+
+    create = CreateJobRequest.model_json_schema()["example"]
+    assert create == {
+        "tenant_id": "alice",
+        "idempotency_key": "review-1",
+        "request": "Evaluation methods for retrieval augmented generation",
+        "max_loop_iterations": 3,
+    }
+
+    event = EventRequest.model_json_schema()["example"]
+    assert event == {
+        "event_id": "approve-1",
+        "event_type": "approval",
+        "payload": {
+            "approval_id": "<pending_approval_id>",
+            "decision": "approve",
+        },
+    }
+
+
 def test_metrics_compute():
     jobs = [
         {"tenant_id": "a", "job_class": "short", "created_iso": "2026-01-01T00:00:00+00:00",

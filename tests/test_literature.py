@@ -84,3 +84,33 @@ def test_summary_citations_come_from_retrieval(citation, valid):
     else:
         with pytest.raises(TransientError, match="retrieved paper IDs"):
             asyncio.run(execute(Real(), "summarize_papers", "topic", data))
+
+
+def test_summary_prompt_contains_exact_citation_allowlist():
+    class Real:
+        system = ""
+
+        async def _chat(self, system, user):
+            self.system = system
+            return "Supported finding [p1]."
+
+    llm = Real()
+    data = {
+        "notes": [
+            {"id": "p2", "relevant": False},
+            {"id": "p1", "relevant": True},
+        ],
+        "papers": [
+            {"id": "p1", "title": "Relevant", "authors": "Author",
+             "source_url": "https://arxiv.org/abs/1111.11111"},
+            {"id": "p2", "title": "Irrelevant", "authors": "Author",
+             "source_url": "https://arxiv.org/abs/2222.22222"},
+        ],
+    }
+
+    asyncio.run(execute(llm, "summarize_papers", "topic", data))
+
+    assert 'complete allowlist of citation IDs is ["p1"]' in llm.system
+    assert "form [p1]" in llm.system
+    assert "any other square-bracketed text" in llm.system
+    assert "p2" not in llm.system

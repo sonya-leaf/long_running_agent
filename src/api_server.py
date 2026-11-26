@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from . import config, metrics, models
 from .registry import JobRegistry
@@ -24,6 +24,15 @@ _default_deadline_s: int = 600
 
 
 class CreateJobRequest(BaseModel):
+    model_config = ConfigDict(json_schema_extra={
+        "example": {
+            "tenant_id": "alice",
+            "idempotency_key": "review-1",
+            "request": "Evaluation methods for retrieval augmented generation",
+            "max_loop_iterations": 3,
+        }
+    })
+
     idempotency_key: str = ""
     tenant_id: str
     request: str = Field(default="", max_length=4000)
@@ -89,6 +98,17 @@ class CreateJobRequest(BaseModel):
 
 
 class EventRequest(BaseModel):
+    model_config = ConfigDict(json_schema_extra={
+        "example": {
+            "event_id": "approve-1",
+            "event_type": "approval",
+            "payload": {
+                "approval_id": "<pending_approval_id>",
+                "decision": "approve",
+            },
+        }
+    })
+
     event_id: str
     event_type: str
     payload: dict = Field(default_factory=dict)

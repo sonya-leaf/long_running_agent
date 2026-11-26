@@ -23,7 +23,7 @@ setup:
 
 ## Start a local Temporal dev server. UI: http://localhost:8234
 server:
-	temporal server start-dev --db-filename /tmp/temporal-dev.db --port 7233 --http-port 8234
+	temporal server start-dev --db-filename ./temporal-dev.db --port 7233 --http-port 8234
 
 ## Start the worker
 worker:
