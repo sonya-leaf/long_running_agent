@@ -125,3 +125,29 @@ def test_report_replacement_is_idempotent(tmp_path):
         store.save("job", "Résumé")
     assert list(tmp_path.iterdir()) == [tmp_path / "job.md"]
     assert (tmp_path / "job.md").read_text() == "Résumé"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"approval_id": "", "decision": "approve"},
+        {"approval_id": 1, "decision": "reject"},
+        {"approval_id": "id", "decision": "yes"},
+        {"approval_id": "id", "decision": "approve", "notes": "x" * 8192},
+    ],
+)
+def test_bad_approvals_fail_before_registration(payload):
+    with pytest.raises(ValidationError):
+        EventRequest(event_id="test", event_type="approval", payload=payload)
+
+
+def test_legacy_ca_support_keeps_host_and_chain_checks(monkeypatch):
+    import ssl
+
+    monkeypatch.setattr(
+        agent, "SETTINGS", replace(SETTINGS, legacy_ca_compatibility=True)
+    )
+    context = agent._tls_verification()
+    assert context.check_hostname
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert not context.verify_flags & ssl.VERIFY_X509_STRICT

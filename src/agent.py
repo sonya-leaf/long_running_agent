@@ -4,6 +4,7 @@ import io
 import math
 import random
 import re
+import ssl
 import time
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -47,6 +48,15 @@ def classify_http_error(exc: Exception) -> type:
     return TransientError
 
 
+def _tls_verification() -> bool | ssl.SSLContext:
+    """Opt into pre-3.13 certificate profile rules for a trusted legacy CA."""
+    if not SETTINGS.legacy_ca_compatibility:
+        return True
+    context = ssl.create_default_context()
+    context.verify_flags &= ~ssl.VERIFY_X509_STRICT
+    return context
+
+
 class LLMClient(Protocol):
     async def _chat(self, system: str, user: str) -> str: ...
 
@@ -57,6 +67,20 @@ class MockLLM:
 
 
 class SearchTool:
+    """Deterministic fixtures for inspecting the approval workflow."""
+
+    EXAMPLES = (
+        ("Study design", "Compares two approaches on the same set of examples."),
+        (
+            "Error analysis",
+            "Groups failed cases by topic and reviews the most frequent errors.",
+        ),
+        (
+            "Robustness",
+            "Repeats the evaluation with a smaller and more diverse sample.",
+        ),
+    )
+
     async def search(
         self, request: str, seed: int, delay: float, queries: list[str] | None = None
     ) -> list:
@@ -71,12 +95,9 @@ class SearchTool:
                 papers.append(
                     models.Paper(
                         id=f"{seed}-{query_id}-p{i}",
-                        title=f"prior work {i} for '{query[:80]}'",
-                        authors=f"author-{q_index}-{i}",
-                        claim=(
-                            f"studies the query '{query}' in relation to the proposed "
-                            f"request '{request}'"
-                        ),
+                        title=self.EXAMPLES[i][0],
+                        authors=f"Demo group {q_index + 1}",
+                        claim=self.EXAMPLES[i][1],
                     )
                 )
         return papers
@@ -96,14 +117,18 @@ class ArxivSearchTool:
     async def _get(self, url, params=None):
         import httpx
 
-        async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+        async with httpx.AsyncClient(
+            timeout=30.0, follow_redirects=True, verify=_tls_verification()
+        ) as client:
             return await client.get(url, params=params)
 
     async def _pdf_bytes(self, url: str) -> bytes:
         import httpx
 
         limit = 16 * 1024 * 1024
-        async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+        async with httpx.AsyncClient(
+            timeout=30.0, follow_redirects=True, verify=_tls_verification()
+        ) as client:
             async with client.stream("GET", url) as response:
                 response.raise_for_status()
                 content = bytearray()
@@ -334,7 +359,9 @@ class OpenAILLM:
     async def _post(self, url, headers, json):
         import httpx
 
-        async with httpx.AsyncClient(timeout=120.0) as client:
+        async with httpx.AsyncClient(
+            timeout=120.0, verify=_tls_verification()
+        ) as client:
             return await client.post(url, headers=headers, json=json)
 
     async def _chat(self, system: str, user: str) -> str:

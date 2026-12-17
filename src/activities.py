@@ -10,8 +10,8 @@ from . import agent, metrics, models
 from .registry import JobRegistry
 
 
-def _seed(job_id: str) -> int:
-    return int(hashlib.sha256(job_id.encode()).hexdigest()[:12], 16) % (2**31)
+def _seed(request: str) -> int:
+    return int(hashlib.sha256(request.encode()).hexdigest()[:12], 16) % (2**31)
 
 
 async def _sleep_with_heartbeat(seconds: float, every: float = 0.5) -> None:
@@ -78,7 +78,7 @@ class Activities:
         # Log before the sync gate so killed attempts are still counted.
         metrics.correlate(job_id, step, activity.info().attempt, "", "start")
 
-    def _llm(self) -> agent.LLMClient:
+    def _llm(self) -> agent.LLMClient | agent.MockLLM:
         return agent.build_llm(coverage_rate=self.coverage_rate)
 
     def _log_step(self, step: str, job_id: str, tenant_id: str = "") -> None:
@@ -130,7 +130,7 @@ class Activities:
             self._log_step("search", spec.job_id, spec.tenant_id)
             await _sleep_with_heartbeat(delay)
             return await self.search.search(
-                request, _seed(spec.job_id), 0.0, list(queries or [])
+                request, _seed(request), 0.0, list(queries or [])
             )
         finally:
             self.registry.record_work(spec.job_id, time.perf_counter() - t0)

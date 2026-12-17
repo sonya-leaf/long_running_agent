@@ -8,6 +8,11 @@ import pytest
 
 from src.api_client import HarnessClient
 
+pytestmark = pytest.mark.skipif(
+    os.environ.get("HARNESS_INTEGRATION") != "1",
+    reason="Start an isolated test stack with make integration-suite",
+)
+
 BASE = os.environ.get("HARNESS_API_BASE") or (
     f"http://127.0.0.1:{os.environ.get('HARNESS_API_PORT', '8000')}"
 )

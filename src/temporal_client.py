@@ -16,7 +16,7 @@ class TemporalClient:
         namespace: str,
         task_queue: str,
         scheduler_id: str,
-        policy: str = "fifo",
+        policy: str = "fair",
         max_concurrency: int = 4,
         max_per_user: int = 2,
         queue_limit: int = 40,

@@ -84,7 +84,9 @@ def test_review_rejects_fabricated_paper_ids():
         asyncio.run(execute(Real(), "review_papers", "topic", {"papers": []}))
 
 
-@pytest.mark.parametrize("citation,valid", [("p1", True), ("invented", False)])
+@pytest.mark.parametrize(
+    "citation,valid", [("p1", True), ("invented", False), ("p1, p1", False)]
+)
 def test_summary_citations_come_from_retrieval(citation, valid):
     class Real:
         async def _chat(self, *args):

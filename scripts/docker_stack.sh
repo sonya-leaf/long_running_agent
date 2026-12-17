@@ -24,26 +24,25 @@ WORKER_NAME="la-worker"
 have_compose() { docker compose version >/dev/null 2>&1; }
 
 # Defaults mirror the `x-app` environment in docker-compose.yml.
-app_env() {
-    printf '%s\n' \
-        -e "TEMPORAL_HOST=temporal:7233" \
-        -e "TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}" \
-        -e "TEMPORAL_TASK_QUEUE=${TEMPORAL_TASK_QUEUE:-research-agent}" \
-        -e "SCHEDULER_WORKFLOW_ID=${SCHEDULER_WORKFLOW_ID:-scheduler-literature}" \
-        -e "HARNESS_DATA_DIR=/app/data" \
-        -e "HARNESS_API_HOST=0.0.0.0" \
-        -e "HARNESS_FORCE_MOCK=${HARNESS_FORCE_MOCK:-1}" \
-        -e "SEARCH_PROVIDER=${SEARCH_PROVIDER:-mock}" \
-        -e "LLM_PROVIDER=${LLM_PROVIDER:-mock}" \
-        -e "POLICY=${POLICY:-fair}" \
-        -e "LLM_MODEL=${LLM_MODEL:-deepseek-chat}" \
-        -e "LLM_BASE_URL=${LLM_BASE_URL:-https://api.deepseek.com}" \
-        -e "MAX_CONCURRENCY=${MAX_CONCURRENCY:-4}" \
-        -e "MAX_PER_USER=${MAX_PER_USER:-2}" \
-        -e "QUEUE_LIMIT=${QUEUE_LIMIT:-40}" \
-        -e "MAX_STEPS=${MAX_STEPS:-40}" \
-        -e "DEFAULT_DEADLINE_SECONDS=${DEFAULT_DEADLINE_SECONDS:-600}"
-}
+app_env=(
+    -e "TEMPORAL_HOST=temporal:7233"
+    -e "TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}"
+    -e "TEMPORAL_TASK_QUEUE=${TEMPORAL_TASK_QUEUE:-research-agent}"
+    -e "SCHEDULER_WORKFLOW_ID=${SCHEDULER_WORKFLOW_ID:-scheduler-literature}"
+    -e "HARNESS_DATA_DIR=/app/data"
+    -e "HARNESS_API_HOST=0.0.0.0"
+    -e "HARNESS_FORCE_MOCK=${HARNESS_FORCE_MOCK:-1}"
+    -e "SEARCH_PROVIDER=${SEARCH_PROVIDER:-mock}"
+    -e "LLM_PROVIDER=${LLM_PROVIDER:-mock}"
+    -e "POLICY=${POLICY:-fair}"
+    -e "LLM_MODEL=${LLM_MODEL:-deepseek-chat}"
+    -e "LLM_BASE_URL=${LLM_BASE_URL:-https://api.deepseek.com}"
+    -e "MAX_CONCURRENCY=${MAX_CONCURRENCY:-4}"
+    -e "MAX_PER_USER=${MAX_PER_USER:-2}"
+    -e "QUEUE_LIMIT=${QUEUE_LIMIT:-40}"
+    -e "MAX_STEPS=${MAX_STEPS:-40}"
+    -e "DEFAULT_DEADLINE_SECONDS=${DEFAULT_DEADLINE_SECONDS:-600}"
+)
 
 wait_temporal() {
     for _ in $(seq 1 60); do
@@ -77,14 +76,12 @@ plain_up() {
     docker rm -f "$API_NAME" "$WORKER_NAME" >/dev/null 2>&1 || true
     docker volume create "$DATA_VOL" >/dev/null
     start_temporal
-    # shellcheck disable=SC2046  # word-split the generated -e flags
     docker run -d --name "$API_NAME" --network "$NET" --network-alias api \
         --restart unless-stopped -p 127.0.0.1:8000:8000 -v "$DATA_VOL":/app/data \
-        $(app_env) "$IMAGE" python -m src.api_server >/dev/null
-    # shellcheck disable=SC2046
+        "${app_env[@]}" "$IMAGE" python -m src.api_server >/dev/null
     docker run -d --name "$WORKER_NAME" --network "$NET" --network-alias worker \
         --restart unless-stopped -v "$DATA_VOL":/app/data \
-        $(app_env) -e LLM_API_KEY "$IMAGE" python -m src.worker >/dev/null
+        "${app_env[@]}" -e LLM_API_KEY "$IMAGE" python -m src.worker >/dev/null
     echo "stack up: API http://127.0.0.1:8000  Temporal UI http://127.0.0.1:8233"
 }
 
@@ -135,7 +132,7 @@ case "${1:-up}" in
         shift
         if [ "$kind" = "test" ]; then
             exec docker run --rm --network none -e HARNESS_FORCE_MOCK=1 \
-                "$IMAGE" python -m pytest "$@"
+                -v "$ROOT/report:/app/report:ro" "$IMAGE" python -m pytest "$@"
         fi
         # Compose assigns its own container names. Both stacks publish the
         # 'temporal' network alias, so no hard-coded container lookup is needed.

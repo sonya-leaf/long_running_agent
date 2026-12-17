@@ -378,18 +378,18 @@ class ResearchJobWorkflow:
                     seconds=self._cfg().default_deadline_seconds
                 )
             self.state = models.JobState.RUNNING.value
-            await self._exec(
-                record_status,
-                self.spec.job_id,
-                models.JobState.RUNNING.value,
-                "",
-                _now().isoformat(),
-                "",
-                workflow.info().run_id,
-            )
         delay = self._delay(self.spec.job_class)
-
         try:
+            if not snap:
+                await self._exec(
+                    record_status,
+                    self.spec.job_id,
+                    models.JobState.RUNNING.value,
+                    "",
+                    _now().isoformat(),
+                    "",
+                    workflow.info().run_id,
+                )
             outcome = await self._main(delay)
         except _Cancelled:
             outcome, self.error = models.JobState.CANCELLED.value, "cancelled"
@@ -424,16 +424,19 @@ class ResearchJobWorkflow:
         # Count actual terminal transitions: exactly one is legitimate; a value > 1
         # would mean the terminal state was mutated (which the race rule forbids).
         self.terminal_transitions += 1
-        await self._exec(
-            record_status,
-            self.spec.job_id,
-            outcome,
-            self.error,
-            "",
-            _now().isoformat(),
-            workflow.info().run_id,
-        )
-        await self._notify_parent("job_done", self.spec.job_id)
+        try:
+            await self._exec(
+                record_status,
+                self.spec.job_id,
+                outcome,
+                self.error,
+                "",
+                _now().isoformat(),
+                workflow.info().run_id,
+            )
+        finally:
+            # Even an exhausted projection retry must release scheduler capacity.
+            await self._notify_parent("job_done", self.spec.job_id)
         return outcome
 
     async def _main(self, delay: float) -> str:

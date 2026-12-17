@@ -80,6 +80,7 @@ class Settings:
     retry: Retry = Retry()
     agent: AgentDefaults = AgentDefaults()
     api_port: int = int(os.environ.get("HARNESS_API_PORT", "8000"))
+    legacy_ca_compatibility: bool = _env_flag("HARNESS_LEGACY_CA")
     llm_provider: str = _llm_provider
     llm_base_url: str = os.environ.get("LLM_BASE_URL", "https://api.deepseek.com")
     llm_api_key: str = field(default=os.environ.get("LLM_API_KEY", ""), repr=False)

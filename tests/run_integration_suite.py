@@ -23,6 +23,7 @@ def main():
 
     port = int(os.environ.get("HARNESS_API_PORT", "8000"))
     env = {
+        "HARNESS_INTEGRATION": "1",
         "HARNESS_API_PORT": str(port),
         "HARNESS_DATA_DIR": str(data_dir),
         "HARNESS_FORCE_MOCK": "1",
