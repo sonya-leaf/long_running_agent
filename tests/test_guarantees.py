@@ -241,3 +241,19 @@ def test_unavailable_admission_does_not_block_other_submissions(tmp_path):
     asyncio.run(_recover_submissions(Temporal(), db, {}))
     assert [row["job_id"] for row in db.pending_submissions()] == ["first"]
     db.close()
+
+
+def test_recent_activity_is_scoped_to_one_job_and_omits_payloads(tmp_path):
+    registry = JobRegistry(tmp_path / "jobs.db")
+    for number in range(25):
+        for job in ("a", "b"):
+            registry.register_event(
+                f"{job}-{number}", job, "test_event", {"text": "private"}, ""
+            )
+    summary = registry.activity_summary("a", limit=20)
+    assert summary["has_earlier"]
+    rows = summary["deliveries"]
+    assert [row["event_id"] for row in rows] == [f"a-{n}" for n in range(24, 4, -1)]
+    assert all("payload" not in row for row in rows)
+    assert not registry.activity_summary("b", limit=25)["has_earlier"]
+    registry.close()

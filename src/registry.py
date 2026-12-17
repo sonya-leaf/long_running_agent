@@ -89,6 +89,9 @@ class JobRegistry:
             "CREATE INDEX IF NOT EXISTS by_event ON event_deliveries(event_id, id)"
         )
         self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS by_job ON event_deliveries(job_id, id)"
+        )
+        self._conn.execute(
             "CREATE INDEX IF NOT EXISTS pending ON event_deliveries(id) "
             "WHERE outcome='delivering'"
         )
