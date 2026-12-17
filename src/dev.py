@@ -112,8 +112,15 @@ def main():
         "--port", type=int, default=int(os.getenv("HARNESS_API_PORT", "8000"))
     )
     parser.add_argument("--temporal-port", type=int, default=7233)
+    parser.add_argument(
+        "--workspace",
+        help="Separate local simulator directory under data/ (letters and digits)",
+    )
     args = parser.parse_args()
-    data = ROOT / "data" / ("demo" if args.demo else "dev")
+    if args.workspace and not args.workspace.isalnum():
+        parser.error("--workspace accepts letters and digits only")
+    folder = f"workspace-{args.workspace}" if args.workspace else None
+    data = ROOT / "data" / (folder or ("demo" if args.demo else "dev"))
     data.mkdir(parents=True, exist_ok=True)
     env = {
         "TEMPORAL_HOST": f"127.0.0.1:{args.temporal_port}",

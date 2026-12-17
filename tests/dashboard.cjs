@@ -24,7 +24,9 @@ async function run() {
   w.AbortSignal = AbortSignal;
   w.matchMedia = () => ({ matches: false });
   const creationKeys = [];
+  let outage = false;
   w.fetch = async (path, opts) => {
+    if (outage && path === "/load") throw Error("Simulated outage");
     const response = await fetch(new URL(path, url), opts);
     if (path === "/jobs" && opts.method === "POST") {
       creationKeys.push(JSON.parse(opts.body).idempotency_key);
@@ -38,12 +40,14 @@ async function run() {
     return response;
   };
   try {
+    w.eval(await (await fetch(url + "/static/review.js")).text());
     w.eval(await (await fetch(url + "/static/app.js")).text());
     await wait(() => get("mode").textContent === "Simulator", "connected");
-    for (const [action, expected] of [["approve", "Published"], ["reject", "Failed"], ["cancel", "Cancelled"]]) {
+    for (const [action, expected] of [["approve", "Published"], ["reject", "Draft rejected"], ["cancel", "Cancelled"]]) {
       if (!get("new").hidden) get("new").click();
       get("example").click();
       assert.ok(get("topic").value);
+      assert.match(get("count").textContent, /^[1-9]/);
       get("topic").value += " <b>example</b>";
       get("create").requestSubmit();
       if (action === "approve") {
@@ -55,12 +59,33 @@ async function run() {
       await wait(() => !get("detail").hidden && !button.hidden && !button.disabled, "action available");
       assert.equal(get("title").querySelector("b"), null);
       const draft = get("report").textContent;
-      if (action !== "cancel") assert.match(draft, /Related work/);
+      if (action !== "cancel") {
+        assert.match(draft, /Related work/);
+        assert.equal(get("preview").querySelector("b"), null);
+        assert.ok(get("preview").querySelector("h3, h4"));
+        assert.ok(get("papers").childElementCount > 0);
+        get("source").click();
+        assert.ok(get("preview").hidden && !get("report").hidden);
+        get("source").click();
+        assert.ok(!get("preview").hidden && get("report").hidden);
+      }
       button.click();
       await wait(() => get("state").textContent === expected && button.hidden, expected);
       if (action === "approve") {
         assert.equal(await (await fetch(get("download").href)).text(), draft);
         assert.equal(get("caption").textContent, "Published report");
+        get("activity").open = true;
+        await wait(() => get("history").textContent.includes("approval"), "activity");
+        outage = true;
+        await wait(() => !get("offline").hidden, "scheduler outage");
+        assert.equal(get("report").textContent, draft);
+        outage = false;
+        const title = get("title").textContent;
+        get("reuse").click();
+        assert.equal(get("topic").value, title);
+        assert.ok(!get("create").hidden);
+        get("back").click();
+        await wait(() => !get("detail").hidden, "return to job");
       }
       console.log(action, expected);
     }
@@ -70,6 +95,18 @@ async function run() {
     get("filter").value = "closed";
     get("filter").dispatchEvent(new w.Event("change"));
     assert.ok(get("list").querySelectorAll(".job").length >= 3);
+    for (const [value, count] of [["no-such-id", 0], [w.location.hash.slice(1), 1]]) {
+      get("search").value = value;
+      get("search").dispatchEvent(new w.Event("input"));
+      assert.equal(get("list").querySelectorAll(".job").length, count);
+    }
+    w.review.render("## <img onerror=alert()>\n- [unsafe] [safe]", [
+      { id: "unsafe", source_url: "javascript:alert()" },
+      { id: "safe", source_url: "https://arxiv.org/abs/2502.01234" },
+    ]);
+    assert.equal(get("preview").querySelector("img"), null);
+    assert.equal(get("preview").querySelectorAll("a").length, 1);
+    assert.equal(get("preview").querySelector("a").textContent, "[safe]");
     assert.ok(get("offline").hidden);
   } finally {
     w.close();

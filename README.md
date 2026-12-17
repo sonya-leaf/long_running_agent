@@ -7,6 +7,8 @@ approved report under a unique ID.
 
 [Evaluation and charts](report/REPORT.md) · [Raw measurements](report/measurements/literature_summary/) · [Published example](report/measurements/literature_summary/example_summary.md) · [Assignment](task-long-running-agents-en.md)
 
+![Fieldnotes showing the draft and approval controls](docs/workspace.png)
+
 ## Run locally
 
 Use macOS or Linux with Make, Python 3.13 (tested with 3.13.5) and
@@ -28,6 +30,17 @@ question** → **Start review**. When the draft appears, read it and choose
 to try **Reject draft** or **Cancel job**. The counters above the list show
 when approval releases a slot. The URL fragment keeps the job selected on reload.
 
+- Press **Ctrl+Enter** or **⌘+Enter** in the question field to submit.
+- Switch between **Markdown** and **Preview**. Open **Sources and evidence**
+  to check the author's claims against the retrieved excerpts or abstracts.
+  Citations link to arXiv when verified source URLs are available.
+- Use **Job activity** for timestamps, recorded work and recent event attempts.
+  Search by question, tenant or job ID. Combine search with the status filter.
+- **Reuse question** fills in the original question, tenant and class for a
+  new submission. Review the default deadline before submitting.
+- A declined draft appears as **Draft rejected** with API state `FAILED`.
+  **Over capacity** means `REJECTED` at admission, before execution.
+
 | Local service | Where to look |
 | --- | --- |
 | Dashboard | [127.0.0.1:8000](http://127.0.0.1:8000/) |
@@ -39,7 +52,8 @@ Ctrl+C stops all three services. Restart `make dev` to reopen the same
 workspace in `data/dev/`. The launcher forces mock adapters even with a
 configured `.env`. For busy ports, use
 `.venv/bin/python -m src.dev --port 8010 --temporal-port 7240`. The Temporal
-UI uses the chosen Temporal port plus 1000.
+UI uses the chosen Temporal port plus 1000. Add `--workspace sandbox` to
+use a separate persistent directory at `data/workspace-sandbox/`.
 
 ### Try it from a terminal
 
@@ -76,7 +90,7 @@ flowchart LR
 | Concern | Durable owner and implementation |
 | --- | --- |
 | Progress | Temporal history stores commands, timers, Signals and completed Activity results. [Workflows](src/workflows.py) carry the phase, intermediate outputs, deadline, decision, event history and limits across continue-as-new. |
-| HTTP registration | [JobRegistry](src/registry.py) uses a local SQLite database in WAL mode. A unique key maps each creation request to a stable job ID. |
+| HTTP registration | [JobRegistry](src/registry.py) uses a local SQLite database in WAL mode. One transaction stores the job, its idempotency key and a pending submission. After a crash the API checks admission on startup and every two seconds, resubmitting the original ID if needed. A Signal acknowledgment or worker projection clears the pending row. |
 | Delivery | [FastAPI](src/api_server.py) commits the envelope and a pending delivery together before signaling. A background relay retries pending deliveries after startup and on a 1–5 s backoff. Signal delivery is at least once. |
 | Side effects | [ReportStore](src/agent.py) replaces a job-specific file atomically. The publication receiver commits one row per job-derived publication ID and returns it on replay. The guarantee covers that single logical registration. |
 | Observability | `structured.log` contains JSON lines for transitions, events and attempts. `correlated.log` records physical step starts before fault injection. Join on `job_id`, then inspect `step`, `attempt` and `event_id`. |
@@ -115,7 +129,10 @@ outcomes. `REJECTED` is a final admission decision before execution.
 The scheduler reserves capacity for one sequential execution segment per
 job. Approval releases both global and tenant slots. After approval a
 continuation competes for a slot alongside new jobs. `/load` counts it as
-queued while the job itself has left the approval state.
+queued while the job itself has left the approval state. A resumed job
+retains its original age. If several jobs arrive in the same workflow tick,
+new schedulers use recorded Signal order to break ties. Schedulers created
+before this change retain the former ID ordering to keep replay stable.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -151,6 +168,7 @@ are the quickest references when extending the app.
 | `GET /jobs` | List the local status projections, with the original request. |
 | `GET /jobs/{job_id}` | Inspect live progress, deadline and `pending_approval_id`. The registry supplies a fallback during an outage. |
 | `GET /jobs/{job_id}/report` | Read the exact draft or published Markdown as plain text. HTTP 409 means unavailable. |
+| `GET /jobs/{job_id}/activity?limit=20` | Inspect work and the most recent event attempts, newest first. Accepts 1–100 entries and omits payloads. |
 | `POST /jobs/{job_id}/events` | Submit a correlated approval, cancellation or diagnostic event. |
 | `POST /jobs/{job_id}/cancel` | Convenience cancellation with a generated event ID. |
 | `GET /load` | Read scheduler counters, tenant usage, capacity and adapter names. |
@@ -223,17 +241,31 @@ a unique task queue, scheduler and registry. A different API port can be
 selected with `HARNESS_API_PORT=9000 make integration-suite`. Override
 `TEMPORAL_HOST` for a separate server. Run experiments sequentially.
 A plain `pytest` skips the live suite to protect the open workspace.
+For a smaller exploratory run, use
+`.venv/bin/python -m experiments.run_load --policy fair --seeds 7`.
+Custom seeds or a single policy write to `data/load/manual/`. Use
+`--output-dir` to choose another folder. A failed simulation leaves
+the previous batch in place.
 
-The optional dashboard test needs Node.js 22+ and a running `make dev`.
-It uses jsdom against the real HTTP service and refuses live providers.
-It submits three reviews and checks a lost HTTP response, approval,
-rejection, cancellation, filtering and the published text. The test jobs
-stay in this workspace.
+### Optional dashboard checks
+
+Use Node.js 22+ and the local simulator. Both tests verify the configured
+providers before submitting jobs. Run the server in a separate terminal with
+`.venv/bin/python -m src.dev --workspace uitests` to keep test jobs out of
+your usual workspace.
 
 ```sh
 npm ci --prefix tests --ignore-scripts
 make test-dashboard
+make test-browser
 ```
+
+The jsdom test covers a lost create response, a scheduler outage, three
+review decisions, search, safe Markdown rendering and publication fidelity.
+The browser test needs Google Chrome installed. Playwright starts a headless
+browser with a fresh profile, runs four reviews at widths from 320 to 1280 px
+and saves screenshots in `data/screenshots/`. Both commands honor
+`HARNESS_API_PORT`. Neither needs desktop automation.
 
 ## Live adapters
 

@@ -9,7 +9,7 @@ DOCKER_EXPERIMENTS := $(addprefix docker-,$(EXPERIMENTS))
 # Experiments share the selected port and update one set of measurement files.
 .NOTPARALLEL:
 .PHONY: help setup dev demo server worker api test test-unit test-integration \
-  integration-suite test-dashboard lint format check clean $(EXPERIMENTS) \
+  integration-suite test-dashboard test-browser lint format check clean $(EXPERIMENTS) \
   exp-real-llm exp-real-pair report-gen exp-validate report docker-config docker-build \
   docker-up docker-down docker-reset docker-logs docker-ps docker-temporal \
   docker-test docker-integration docker-exp-validate docker-report-gen \
@@ -53,14 +53,17 @@ lint:
 	$(RUFF) format --check $(SOURCES)
 
 format:
-	$(RUFF) check --fix $(SOURCES)
 	$(RUFF) format $(SOURCES)
+	$(RUFF) check --fix $(SOURCES)
 
 test-unit:
 	$(PY) -m pytest -q --ignore=tests/test_integration.py
 
 test-dashboard:
 	node tests/dashboard.cjs
+
+test-browser:
+	node tests/browser.cjs
 
 test-integration: integration-suite
 

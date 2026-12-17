@@ -5,19 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>Fieldnotes · Research jobs</title>
+  <link rel="icon" type="image/svg+xml" href="/static/mark.svg">
   <link rel="stylesheet" href="/static/style.css">
+  <script defer src="/static/review.js"></script>
   <script defer src="/static/app.js"></script>
 </head>
 <body>
   <header>
     <div class="wrap bar">
       <div class="brand">
-        <svg viewBox="0 0 36 36" width="36" height="36" aria-hidden="true">
-          <rect width="36" height="36" rx="10" fill="#204f44"/>
-          <path d="M8 11L17 14V27L8 24Z" fill="#bde39f"/>
-          <path d="M19 14L28 10V23L19 27Z" fill="#fffdf5"/>
-          <path d="M11 7L18 10L25 7" fill="none" stroke="#fffdf5" stroke-width="2"/>
-        </svg>
+        <img src="/static/mark.svg" width="36" height="36" alt="">
         Fieldnotes
       </div>
       <span class="mode" id="mode">Connecting…</span>
@@ -32,7 +29,7 @@
     <div class="stats" aria-label="Scheduler status">
       <div><span>Running</span><strong id="running">—</strong></div>
       <div><span>Queued</span><strong id="queued">—</strong></div>
-      <div><span>Awaiting approval</span><strong id="waiting">—</strong></div>
+      <div><span>For review</span><strong id="waiting">—</strong></div>
       <div><span>Active jobs</span><strong id="active">—</strong></div>
       <div><span>Scheduling</span><strong id="policy">—</strong></div>
     </div>
@@ -40,13 +37,16 @@
     <div class="workspace">
       <aside class="card">
         <div class="bar">
-          <h2>Jobs</h2>
+          <h2>Jobs <span id="matches"></span></h2>
           <select id="filter" aria-label="Filter jobs">
             <option value="all">All jobs</option>
             <option value="active">Active</option>
             <option value="waiting">For review</option>
             <option value="closed">Closed</option>
           </select>
+        </div>
+        <div id="searchBox" hidden>
+          <input type="search" id="search" placeholder="Find a question, tenant or ID" aria-label="Search jobs">
         </div>
         <div id="list"></div>
       </aside>
@@ -58,14 +58,20 @@
           </div>
           <p class="muted" id="note">Review the draft before it is saved and published.</p>
           <label for="topic">Research question</label>
-          <textarea id="topic" name="request" maxlength="4000" rows="4" required placeholder="How do researchers evaluate retrieval-augmented generation?"></textarea>
-          <button type="button" id="example" class="link">Use example question</button>
+          <textarea id="topic" name="request" maxlength="4000" rows="3" required placeholder="How do researchers evaluate retrieval-augmented generation?"></textarea>
+          <div class="bar suggestions">
+            <button type="button" id="example" class="link">Use example question</button>
+            <small id="count">0 / 4,000</small>
+          </div>
           <div class="fields">
             <label>Tenant<input name="tenant_id" value="alice" required maxlength="128"></label>
             <label>Job class<select name="job_class"><option value="short">Short</option><option value="long">Long</option></select></label>
             <label>Deadline (s)<input name="deadline_seconds" type="number" value="600" min="1" max="31536000" required></label>
           </div>
-          <div class="bar bottom"><button class="primary" type="submit">Start review →</button></div>
+          <div class="bar bottom">
+            <button class="primary" type="submit">Start review →</button>
+            <small id="shortcut">Ctrl / ⌘ + Enter</small>
+          </div>
         </form>
         <article id="detail" hidden>
           <div class="bar"><span id="state" class="badge"></span><a id="json" target="_blank" rel="noopener">Job JSON ↗</a></div>
@@ -73,15 +79,29 @@
           <p id="metadata" class="muted"></p>
           <ol id="progress"><li>Plan</li><li>Search</li><li>Review</li><li>Draft</li><li>Approval</li><li>Publish</li></ol>
           <p id="summary" aria-live="polite"></p>
-          <div id="document" hidden>
-            <div class="bar"><h3 id="caption">Draft</h3><a id="download" download>Download .md ↓</a></div>
-            <pre id="report"></pre>
-          </div>
           <div class="actions">
             <button data-action="approve" class="primary" hidden>Approve &amp; publish</button>
             <button data-action="reject" hidden>Reject draft</button>
             <button data-action="cancel" class="danger" hidden>Cancel job</button>
+            <button id="reuse" hidden>Reuse question</button>
           </div>
+          <div id="document" hidden>
+            <div class="bar toolbar">
+              <h3 id="caption">Draft</h3>
+              <button type="button" id="source" aria-pressed="false">Markdown</button>
+              <a id="download" download>Download .md ↓</a>
+            </div>
+            <div id="preview" tabindex="0" role="region" aria-label="Review preview"></div>
+            <pre id="report" hidden tabindex="0"></pre>
+          </div>
+          <details id="sources" hidden>
+            <summary>Sources and evidence <span id="sourceCount"></span></summary>
+            <div id="papers"></div>
+          </details>
+          <details id="activity">
+            <summary>Job activity</summary>
+            <div id="history"></div>
+          </details>
         </article>
         <p id="error" role="alert" hidden></p>
       </section>

@@ -52,16 +52,23 @@ async function request(path, data, plain = false) {
   return body;
 }
 
-function badge(node, state) {
+function badge(node, state, error) {
   node.dataset.state = state;
-  node.textContent = stateLabels[state] || state;
+  node.textContent = state === "FAILED" && error === "draft rejected by approver"
+    ? "Draft rejected" : stateLabels[state] || state;
 }
 
 function showJobs() {
   const filter = $("filter").value;
-  const visible = rows.filter(row => filter === "all" ||
-    (filter === "waiting" ? row.status === "WAITING_EVENT" :
-      active(row.status) === (filter === "active")));
+  const query = $("search").value.trim().toLowerCase();
+  const visible = rows.filter(row => {
+    if (query && ![row.tenant_id, row.job_id, title(row)].some(value =>
+      value.toLowerCase().includes(query))) return false;
+    if (filter === "waiting") return row.status === "WAITING_EVENT";
+    return filter === "all" || active(row.status) === (filter === "active");
+  });
+  $("searchBox").hidden = !rows.length;
+  $("matches").textContent = rows.length ? visible.length : "";
   const key = JSON.stringify([selected, filter, visible.map(row => [row.job_id, row.status])]);
   if (key === listKey) return;
   listKey = key;
@@ -72,7 +79,7 @@ function showJobs() {
     empty.className = "empty";
     const heading = document.createElement("strong");
     heading.textContent = rows.length ? "No matching jobs" : "No jobs yet";
-    empty.append(heading, rows.length ? "Choose another filter." :
+    empty.append(heading, rows.length ? "Try another search or filter." :
       "Start a review to follow its progress and approve the draft here.");
     list.append(empty);
   }
@@ -82,7 +89,7 @@ function showJobs() {
     item.setAttribute("aria-current", row.job_id === selected);
     const status = document.createElement("span");
     status.className = "badge";
-    badge(status, row.status);
+    badge(status, row.status, row.error);
     const subject = document.createElement("b");
     subject.textContent = title(row);
     const meta = document.createElement("small");
@@ -99,6 +106,9 @@ function select(id) {
   selected = id;
   revision++;
   displayed = null;
+  $("activity").open = $("sources").open = false;
+  $("history").textContent = "";
+  review.markdown(false);
   history.replaceState(null, "", id ? "#" + id : "/");
   $("new").hidden = !id;
   $("create").hidden = Boolean(id);
@@ -108,18 +118,19 @@ function select(id) {
   message("error");
   showJobs();
   refresh();
-  if (!id) { retryKey = crypto.randomUUID(); $("topic").focus(); }
-  if (matchMedia("(max-width:740px)").matches) document.querySelector(".sheet").scrollIntoView();
+  if (!id) { updateForm(); $("topic").focus(); }
+  if (id && matchMedia("(max-width:740px)").matches) document.querySelector(".sheet").scrollIntoView();
 }
 
 function showStatus(job, row, report) {
+  const previous = displayed;
   displayed = job;
   $("detail").hidden = false;
   $("create").hidden = true;
   $("new").hidden = false;
   $("title").textContent = title(row);
   $("json").href = "/jobs/" + job.job_id;
-  badge($("state"), job.state);
+  badge($("state"), job.state, job.error);
   $("metadata").textContent = [
     job.tenant_id, job.job_class, "Deadline " + time(job.deadline_iso),
     (job.papers_reviewed || 0) + " papers", (job.steps_executed || 0) + " steps"
@@ -129,13 +140,25 @@ function showStatus(job, row, report) {
     el.className = job.state === "SUCCEEDED" || i < index ? "done" : i === index ? "current" : "";
   });
   const published = job.state === "SUCCEEDED";
-  $("summary").textContent = job.error || (published ? "Saved and registered in the local publication service." :
+  const outcomes = {
+    CANCELLED: "This job was cancelled. No report was published.",
+    REJECTED: "The queue is full. Reuse this question when a slot becomes available.",
+    TIMED_OUT: "The deadline passed. Try again with a longer deadline.",
+  };
+  const error = job.error === "draft rejected by approver"
+    ? "The reviewer declined this draft. No report was published." : job.error;
+  $("summary").textContent = outcomes[job.state] || error || (published ? "Saved and registered in the local publication service." :
     job.cancel_requested ? "Cancellation requested. Waiting for the current step." :
     job.awaiting_approval ? "Check the draft and references before publishing." :
     job.state === "QUEUED" ? "Waiting for an execution slot." : label + "…");
   $("document").hidden = !report;
   $("caption").textContent = published ? "Published report" : "Draft for approval";
-  if ($("report").textContent !== report) $("report").textContent = report;
+  $("reuse").hidden = active(job.state);
+  if (!previous || $("report").textContent !== report) {
+    review.render(report, job.related_work_papers || []);
+  }
+  if (!previous || job.state !== previous.state || job.steps_executed !== previous.steps_executed ||
+      job.papers_reviewed !== previous.papers_reviewed) review.evidence(job);
   $("download").href = "/jobs/" + job.job_id + "/report";
   $("download").download = job.job_id + ".md";
   for (const el of document.querySelectorAll("[data-action]")) {
@@ -160,34 +183,65 @@ function showLoad(load) {
   $("policy").textContent = load.policy === "fair" ? "Round robin" : "FIFO";
 }
 
+async function showHistory() {
+  const job = displayed;
+  if (!job || !$("activity").open) return;
+  if (!$("history").textContent) $("history").textContent = "Loading activity…";
+  try {
+    const activity = await request("/jobs/" + job.job_id + "/activity");
+    if (displayed === job) review.history(job, activity, time);
+  } catch (error) {
+    if (displayed === job) $("history").textContent = error.message;
+  }
+}
+
+function disconnected(text) {
+  $("mode").classList.add("off");
+  $("mode").textContent = "Reconnecting";
+  for (const id of ["running", "queued", "waiting", "active", "policy"]) $(id).textContent = "—";
+  message("offline", text + " Retrying automatically.");
+}
+
 let timer;
 async function refresh() {
   clearTimeout(timer);
   if (busy) return;
   const version = ++revision;
   try {
-    const [load, jobs] = await Promise.all([request("/load"), request("/jobs")]);
+    const [load, jobs] = await Promise.allSettled([request("/load"), request("/jobs")]);
     if (version !== revision) return;
-    showLoad(load);
-    rows = jobs.reverse();
+    if (jobs.status === "rejected") throw jobs.reason;
+    if (load.status === "fulfilled") {
+      showLoad(load.value);
+      message("offline");
+    } else {
+      disconnected("Scheduler unavailable. Saved jobs remain accessible.");
+    }
+    rows = jobs.value.reverse();
     $("back").hidden = !rows.length;
     showJobs();
-    message("offline");
     if (selected) {
       const row = rows.find(row => row.job_id === selected);
       if (!row) return select("");
       const job = await request("/jobs/" + row.job_id);
+      if (version !== revision) return;
       let report = "";
       if (job.awaiting_approval || job.state === "SUCCEEDED") {
-        report = await request("/jobs/" + row.job_id + "/report", null, true);
+        const cached = displayed?.state === job.state && $("report").textContent;
+        try {
+          report = cached || await request("/jobs/" + row.job_id + "/report", null, true);
+        } catch (error) {
+          if (version === revision) message("offline", "Document unavailable. Retrying automatically.");
+        }
       }
-      if (version === revision) showStatus(job, row, report);
+      if (version === revision) {
+        showStatus(job, row, report);
+        await showHistory();
+      }
     }
   } catch (error) {
     if (version !== revision) return;
-    $("mode").classList.add("off");
-    $("mode").textContent = "Reconnecting";
-    message("offline", "Could not refresh the workspace. Retrying automatically. " + error.message);
+    disconnected("Could not refresh the workspace. " + error.message);
   } finally {
     if (version === revision) timer = setTimeout(refresh, document.hidden ? 5000 : 1500);
   }
@@ -212,7 +266,18 @@ async function perform(fn) {
   }
 }
 
-$("create").oninput = () => { retryKey = crypto.randomUUID(); };
+function updateForm() {
+  retryKey = crypto.randomUUID();
+  $("count").textContent = $("topic").value.length.toLocaleString("en-US") + " / 4,000";
+}
+
+$("create").oninput = updateForm;
+$("topic").onkeydown = event => {
+  if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+    event.preventDefault();
+    $("create").requestSubmit();
+  }
+};
 $("create").onsubmit = event => {
   event.preventDefault();
   perform(async () => {
@@ -223,6 +288,7 @@ $("create").onsubmit = event => {
     const job = await request("/jobs", data);
     retryKey = crypto.randomUUID();
     $("filter").value = "all";
+    $("search").value = "";
     return job.job_id;
   });
 };
@@ -247,6 +313,17 @@ document.querySelectorAll("[data-action]").forEach(el => {
 $("new").onclick = () => { $("create").reset(); select(""); };
 $("back").onclick = () => select(rows.find(row => row.job_id === previousJob)?.job_id || rows[0].job_id);
 $("filter").onchange = showJobs;
+$("search").oninput = showJobs;
+$("activity").ontoggle = showHistory;
+$("reuse").onclick = () => {
+  const row = rows.find(row => row.job_id === selected);
+  const form = $("create");
+  form.reset();
+  $("topic").value = title(row);
+  form.elements.tenant_id.value = row.tenant_id;
+  form.elements.job_class.value = row.job_class;
+  select("");
+};
 $("example").onclick = () => {
   $("topic").value = $("topic").placeholder;
   $("topic").dispatchEvent(new Event("input", {bubbles: true}));
