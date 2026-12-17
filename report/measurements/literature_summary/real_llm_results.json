@@ -1,112 +1,96 @@
 {
   "scenario": "literature_summary",
+  "request": "How do researchers evaluate retrieval-augmented generation?",
+  "created_iso": "2026-12-17T21:04:11.678649+00:00",
   "provider": "deepseek",
   "model": "deepseek-chat",
   "state": "SUCCEEDED",
-  "publication": "job-a98353dc29bb",
+  "publication": "job-f46dd39eac1b4ffc8e1b4e573c1989d2",
+  "publications": 1,
   "search": {
     "provider": "arxiv",
     "review_rounds": 0,
-    "papers_reviewed": 4,
+    "papers_reviewed": 3,
     "verdict": "ready",
-    "reason": "All four supplied abstracts/texts address RAG evaluation methods or evaluation frameworks (Ragas, MIRAGE, OmniEval) plus one RAG application with ROUGE-based evaluation; together they cover reference-free metrics, benchmark-based component evaluation, and domain-specific multi-stage evaluation, which is sufficient to summarize coverage for the request. Evidence is limited to paper text/abstracts supplied; no external claims.",
+    "reason": "The supplied abstracts and partial texts provide useful, nonempty evidence across three aspects of RAG evaluation: task-specific benchmarking and retrieval/generation metrics (T-RAG), industrial reliability assessment using human and LLM-judge annotations with statistical guarantees (Alban/due diligence), and comparative accuracy evaluation of a domain-specific RAG variant (QA-RAG). The evidence is abstract-only or truncated for several sections, so coverage of specific metric values, statistical procedures, and full benchmark results is limited.",
     "assessments": [
       {
-        "affiliation": null,
-        "assessment_confidence": 0.0,
-        "baselines": [],
-        "datasets": [],
-        "domain": null,
-        "evidence_notes": "",
-        "evidence_strength": null,
-        "has_ab_test": null,
-        "has_ablation": null,
-        "id": "2309.15217v2",
-        "mechanism_overlap": null,
-        "source_url": "https://arxiv.org/pdf/2309.15217v2",
-        "title": "Ragas: Automated Evaluation of Retrieval Augmented Generation"
+        "authors": "Jiaru Zou, Dongqi Fu, Sirui Chen, Xinrui He, Zihao Li, Yada Zhu, Jiawei Han, Jingrui He",
+        "id": "2504.01346v4",
+        "retrieval_warning": "",
+        "source_url": "https://arxiv.org/pdf/2504.01346v4",
+        "text_source": "arxiv_pdf",
+        "title": "RAG over Tables: Hierarchical Memory Index, Multi-Stage Retrieval, and Benchmarking"
       },
       {
-        "affiliation": null,
-        "assessment_confidence": 0.0,
-        "baselines": [],
-        "datasets": [],
-        "domain": null,
-        "evidence_notes": "",
-        "evidence_strength": null,
-        "has_ab_test": null,
-        "has_ablation": null,
-        "id": "2411.18583v1",
-        "mechanism_overlap": null,
-        "source_url": "https://arxiv.org/pdf/2411.18583v1",
-        "title": "Automated Literature Review Using NLP Techniques and LLM-Based Retrieval-Augmented Generation"
+        "authors": "Gr\u00e9goire Martinon, Alexandra Lorenzo de Brionne, J\u00e9r\u00f4me Bohard, Antoine Lojou, Damien Hervault, Nicolas J-B. Brunel",
+        "id": "2507.21753v1",
+        "retrieval_warning": "",
+        "source_url": "https://arxiv.org/pdf/2507.21753v1",
+        "text_source": "arxiv_pdf",
+        "title": "Towards a rigorous evaluation of RAG systems: the challenge of due diligence"
       },
       {
-        "affiliation": null,
-        "assessment_confidence": 0.0,
-        "baselines": [],
-        "datasets": [],
-        "domain": null,
-        "evidence_notes": "",
-        "evidence_strength": null,
-        "has_ab_test": null,
-        "has_ablation": null,
-        "id": "2402.13178v2",
-        "mechanism_overlap": null,
-        "source_url": "https://arxiv.org/pdf/2402.13178v2",
-        "title": "Benchmarking Retrieval-Augmented Generation for Medicine"
-      },
-      {
-        "affiliation": null,
-        "assessment_confidence": 0.0,
-        "baselines": [],
-        "datasets": [],
-        "domain": null,
-        "evidence_notes": "",
-        "evidence_strength": null,
-        "has_ab_test": null,
-        "has_ablation": null,
-        "id": "2412.13018v2",
-        "mechanism_overlap": null,
-        "source_url": "https://arxiv.org/pdf/2412.13018v2",
-        "title": "OmniEval: An Omnidirectional and Automatic RAG Evaluation Benchmark in Financial Domain"
+        "authors": "Jaewoong Kim, Moohong Min",
+        "id": "2402.01717v1",
+        "retrieval_warning": "",
+        "source_url": "https://arxiv.org/pdf/2402.01717v1",
+        "text_source": "arxiv_pdf",
+        "title": "From RAG to QA-RAG: Integrating Generative AI for Pharmaceutical Regulatory Compliance Process"
       }
     ],
-    "rejected_attempts": []
+    "notes": [
+      {
+        "id": "2504.01346v4",
+        "relevant": true,
+        "summary": "Abstract-only and partial-text evidence: The paper evaluates RAG over table corpora by constructing MultiTableQA, a benchmark of 23,758 questions and 57,193 tables spanning table-based fact verification, single-hop table QA, and multi-hop table QA. It reports holistic comparisons across table retrieval methods, RAG methods, and table-to-graph representation-learning methods, using accuracy, recall, and running time, plus evaluation of inference-ability gains for different LLMs. The supplied text does not include the full experimental tables or complete metric definitions, so numerical results cannot be independently verified here."
+      },
+      {
+        "id": "2507.21753v1",
+        "relevant": true,
+        "summary": "Abstract-only and partial-text evidence: The study evaluates a production RAG system for investment due diligence by generating 20 responses per question over 121 questions across 300 documents, then assessing failures including hallucinations, off-topic answers, failed citations, abstentions, and incorrect language. Human annotation is combined with LLM-Judge annotation in a protocol inspired by Prediction-Powered Inference, aiming to provide precise performance measurements with statistical guarantees. The supplied text is truncated before the full PPI procedure and complete results; it does not provide sufficient detail to confirm all reported statistical outcomes."
+      },
+      {
+        "id": "2402.01717v1",
+        "relevant": true,
+        "summary": "Abstract-only and partial-text evidence: The paper proposes QA-RAG for pharmaceutical regulatory compliance and evaluates it through comparative experiments, reporting improved accuracy over conventional RAG and other baselines. The visible text describes using 1,404 FDA and ICH guideline documents, fine-tuning LLM components, dual-track retrieval using both the query and a fine-tuned LLM-generated answer, BGE reranking, and few-shot final answer generation. It also reports BertScore precision, recall, and F1 for fine-tuned and standard LLMs. However, the supplied text is truncated before the full QA-RAG comparative evaluation results and metric definitions, limiting verification of the claimed accuracy improvements."
+      }
+    ],
+    "search_budget_exhausted": false
   },
   "llm": {
     "calls": 3,
-    "prompt_tokens": 46129,
-    "completion_tokens": 1950,
-    "total_tokens": 48079,
-    "latency_seconds": 17.689,
+    "prompt_tokens": 33584,
+    "completion_tokens": 1293,
+    "total_tokens": 34877,
+    "latency_seconds": 7.293,
     "per_call": [
       {
         "provider": "deepseek",
         "base_url": "https://api.deepseek.com",
         "model": "deepseek-chat",
         "authenticated": true,
-        "prompt_tokens": 61,
-        "completion_tokens": 30,
-        "latency": 1.633
+        "prompt_tokens": 78,
+        "completion_tokens": 11,
+        "latency": 0.844
       },
       {
         "provider": "deepseek",
         "base_url": "https://api.deepseek.com",
         "model": "deepseek-chat",
         "authenticated": true,
-        "prompt_tokens": 22652,
-        "completion_tokens": 737,
-        "latency": 5.149
+        "prompt_tokens": 16442,
+        "completion_tokens": 582,
+        "latency": 3.033
       },
       {
         "provider": "deepseek",
         "base_url": "https://api.deepseek.com",
         "model": "deepseek-chat",
         "authenticated": true,
-        "prompt_tokens": 23416,
-        "completion_tokens": 1183,
-        "latency": 10.907
+        "prompt_tokens": 17064,
+        "completion_tokens": 700,
+        "latency": 3.416
       }
     ]
   },
@@ -114,11 +98,13 @@
     "authenticated_request": true,
     "real_output_confirmed": true,
     "mock_difference": true,
-    "mock_signature": "# Related work (simulated)"
+    "mock_signature": "# Related work (simulated)",
+    "approved_sha256": "94e64d516736afff77a96f02893d838ac976a76e107902e14128ac4e61d23c7a"
   },
-  "approval_to_terminal_seconds": 0.675,
-  "report_path": "/Users/a.d.nikiforova/Public/ITMO/MyStudy/Agent/long_running_agent/data/real_llm-a026a79f4d/reports/job-a98353dc29bb.md",
-  "report_preview": "## Scope and search limitations\n\nThis summary covers the four supplied papers, only one of which proposes a general RAG evaluation framework. Two others are domain-specific benchmarks, and one is an application paper with indirect evaluation relevance. No search budget exhaustion was flagged, so no ",
+  "elapsed_seconds": 44.806,
+  "approval_to_terminal_seconds": 0.577,
+  "report_preview": "### Scope and search limitations\n\nThree relevant papers are available, each with abstract-level evidence and partial full text; none is available in full here. No search-budget exhaustion was flagged.\n\n### Relevant papers\n\nZou et al. evaluate RAG over table corpora by introducing the T-RAG framework",
   "cost": null,
-  "cost_reason": "not computed: the DeepSeek API response carries no cost metadata and pricing is tier/region dependent; per-call prompt/completion tokens are recorded so cost can be derived given a known rate"
+  "cost_reason": "No billed amount was returned. Token counts are recorded per response.",
+  "report_path": "example_summary.md"
 }

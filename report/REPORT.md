@@ -1,295 +1,297 @@
-# arXiv related-work summary: execution harness evaluation
+# Fieldnotes · Harness evaluation
 
-## Environment and scenario
+**What survives a restart?** A committed planning result was reused after a
+worker kill. Killing the worker during planning required one extra attempt.
+The lost-acknowledgment experiment issued publication twice and produced a
+single logical registration.
 
-macOS on Apple Silicon; Python 3.13.5; Temporal dev server 1.32.2 / CLI 1.10.1;
-Temporal Python SDK 1.36.1; FastAPI 0.165.0. Dependencies are pinned in requirements.txt.
-All simulated experiments use deterministic LLM/search adapters. The real-model
-run uses DeepSeek deepseek-chat and live arXiv retrieval, with separate token and
-latency records. Raw data is in measurements/literature_summary/.
+**Who benefits from fair scheduling?** The two smaller tenants waited roughly
+half as long at p95 in the paired tests. The largest tenant waited longer.
+Throughput fell slightly and the aggregate tail grew. The trade-off favors
+tenant isolation for an interactive service.
 
-Jobs plan queries for the user request, retrieve papers, review relevance and
-coverage, optionally search again, build a summary outline and write the summary.
-Human approval precedes saving and idempotent publication. A bounded search may
-finish with an explicit limited-evidence summary. Five computational Activities
-precede approval in a single search pass; saving and publication follow it.
+[Reproduction commands](../README.md#test-and-reproduce) · [Raw observations](measurements/literature_summary/) · [Validation code](../experiments/validate_results.py)
+
+## Environment and method
+
+Measurements were taken locally on macOS 27.2.1, Apple Silicon, Python
+3.13.5, Temporal CLI 1.10.1 with dev server 1.32.2, Temporal Python SDK
+1.36.1 and FastAPI 0.165.0. API and worker were separate processes sharing
+a SQLite registry on local disk. Each run had a fresh task queue, scheduler
+and registry. The Docker configuration was checked statically. All timings
+below come from native processes.
+
+The agent plans search queries, retrieves documents, judges evidence, chooses
+whether to refine the search, builds an outline and drafts a review. Approval
+precedes saving and publication. A normal one-pass job has seven logical
+Activities excluding status projection. Each experiment drives the real API,
+Temporal, registry and publication receiver. Simulations substitute deterministic
+tools and model responses. The live results have a separate section.
 
 ## Measurements
 
-The following tables are generated from raw JSON by make report-gen. Sample counts
-accompany percentiles; simulated and real-model measurements are separate.
+`make report-gen` reads the JSON and CSV observations. `make exp-validate`
+recomputes distributions and checks generated content. Times are seconds.
+A percentile uses linear interpolation at rank `(n − 1) × p` on sorted values.
 
 <!-- AUTO-TABLES:START -->
-### Recovery, retries, idempotency
 
-| Scenario | Final | Pubs |
-| --- | --- | --- |
-| S0 baseline | SUCCEEDED | 1 |
-| S1 transient→success | SUCCEEDED | 1 |
-| S2 transient exhausted | FAILED | — |
-| S3 permanent | FAILED | — |
-| S4 lost ack | SUCCEEDED | 1 |
-| S5 restart between steps | SUCCEEDED | 1 |
-| S6 restart during call | SUCCEEDED | 1 |
-| S7 MAX_STEPS | FAILED | — |
-| S8 restart between activities | SUCCEEDED | 1 |
-| S9 config snapshot replay | FAILED | — |
+### Recovery and idempotency
 
-Recovery summary (physical LLM/tool calls vs logical steps):
-
-| Scenario | Physical | Logical | Extra (re-runs) |
-| --- | --- | --- | --- |
-| S5 | 7 | 7 | 0 |
-| S6 | 6 | 5 | 1 |
-| S8 | 5 | 5 | 0 |
-
-Recovery timing (s), split from the restored-worker-ready instant:
-
-| Scenario | kill→ready | ready→first activity | ready→WAITING | ready→complete |
+| Scenario | Outcome | Total s | Repeated step · attempts | Publications |
 | --- | --- | --- | --- | --- |
-| S5 | 0.98 | 11.71 | 11.58 | 12.16 |
-| S6 | 0.99 | 58.59 | 73.97 | 77.67 |
-| S8 | 1.17 | 12.78 | 14.53 | 15.17 |
+| S0 Baseline | SUCCEEDED | 3.07 | — | 1 |
+| S1 Transient failure | SUCCEEDED | 4.13 | publish ×2 | 1 |
+| S2 Retry limit | FAILED | 1.57 | search ×2 | 0 |
+| S3 Permanent error | FAILED | 1.04 | — | 0 |
+| S4 Lost publication ACK | SUCCEEDED | 4.48 | publish ×2 | 1 |
+| S5 Restart during approval | SUCCEEDED | 17.14 | — | 1 |
+| S6 Restart during planning | SUCCEEDED | 29.56 | plan_search ×2 | 1 |
+| S7 Step limit | FAILED | 1.38 | — | 0 |
+| S8 Restart after planning | SUCCEEDED | 17.86 | — | 1 |
+| S9 Changed worker settings | FAILED | 12.39 | plan_search ×2 | 0 |
 
-### Event-driven lifecycle
+Recovery times in seconds, measured from the restored worker’s readiness marker.
 
-| Scenario | Final state | Publications |
+| Run | Kill → ready | Ready → first step | Ready → waiting | Ready → terminal | Extra calls |
+| --- | --- | --- | --- | --- | --- |
+| S5 | 1.07 | 13.09 | 13.01 | 13.58 | 0 |
+| S6 | 1.01 | 9.68 | 24.93 | 28.59 | 1 |
+| S8 | 1.13 | 12.7 | 14.43 | 15.02 | 0 |
+
+### External events
+
+| Scenario | Outcome | Publications |
 | --- | --- | --- |
-| E1 approval on time | SUCCEEDED | 1 |
-| E2 no approval | TIMED_OUT | — |
-| E3 duplicate event | SUCCEEDED | 1 |
-| E4 approval after cancel | CANCELLED | 0 |
-| E5 approval+cancel race | CANCELLED | 0 |
-| E6 restart while waiting | SUCCEEDED | — |
-| E7 race with barrier | SUCCEEDED | 1 |
-| E8 literal 3-way race | CANCELLED | 0 |
+| E1 On-time approval | SUCCEEDED | 1 |
+| E2 No response | TIMED_OUT | 0 |
+| E3 Duplicate approval | SUCCEEDED | 1 |
+| E4 Approval after cancellation | CANCELLED | 0 |
+| E5 Approval and cancellation at publication | SUCCEEDED | 1 |
+| E6 Worker restart while waiting | SUCCEEDED | 1 |
+| E7 Deadline during publication | SUCCEEDED | 1 |
+| E8 Decision and cancellation near deadline | TIMED_OUT | 0 |
 
-Latencies (metrics.pct, n/max reported):
-
-| metric | p50 (s) | p95 (s) | n | max (s) |
+| Observation | n | p50 s | p95 s | Max s |
 | --- | --- | --- | --- | --- |
-| event_to_transition | 0.087 | 0.126 | 31 | 0.132 |
-| cancel_to_stop | 0.126 | 0.302 | 30 | 0.325 |
-| cancel_to_terminal | 0.168 | 0.339 | 30 | 0.368 |
+| Server · approval received → running | 30 | 0.048 | 0.064 | 0.164 |
+| Server · cancel received → stopped | 30 | 0.044 | 0.442 | 0.487 |
+| Client · approval → exit waiting | 31 | 0.095 | 0.109 | 0.197 |
+| Client · cancel → stopped | 30 | 0.1 | 0.464 | 0.488 |
+| Client · cancel → persisted terminal status | 30 | 0.101 | 0.466 | 0.489 |
 
-Event-classification counters (terminal_events = deliveries after a
-terminal state; terminal_mutations = actual re-mutations, must be 0;
-redeliveries = delivery-log redeliveries; deduplicated_events = workflow
-dedup outcomes — each is counted once, never summed):
+Of 79 deliveries, 1 repeated an event ID, 3 arrived too late for a decision and 5 arrived after closure. The log shows **0 invalid transitions** and **0 terminal mutations**. The outbox had 0 pending deliveries.
 
-| duplicate | deduplicated_events | redeliveries | late | invalid | terminal_events | terminal_mutations | total |
+### Scheduling under a burst
+
+Each column averages three runs. Rejections, timeouts and violations are totals.
+
+| Metric | FIFO | Round robin |
+| --- | --- | --- |
+| Completed jobs | 200.00 | 200.00 |
+| Wait p50, s | 26.48 | 23.55 |
+| Wait p95, s | 65.73 | 72.83 |
+| Longest wait, s | 70.48 | 77.47 |
+| Jobs per second | 1.61 | 1.53 |
+| Largest queue | 135.67 | 135.33 |
+| Oldest queued job, s | 69.96 | 77.06 |
+| Peak steady queue | 1.00 | 1.00 |
+| Peak burst queue | 111.67 | 103.33 |
+| Drain after burst, s | 72.86 | 79.70 |
+| Rejections | 0 | 0 |
+| Timeouts | 0 | 0 |
+| Cap violations | 0 | 0 |
+
+![Number of queued jobs over time for both policies on seed 1](queue.svg)
+
+Per-run results. The last three columns show each tenant’s share of timed Activity work.
+
+| Seed | Policy | n | Wait p95 s | Max s | Jobs/s | alice | bob | carol |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | fifo | 200 | 68.15 | 73.33 | 1.57 | 60.1% | 19.9% | 19.9% |
+| 1 | fair | 200 | 71.92 | 77.52 | 1.53 | 59.9% | 20.1% | 20.0% |
+| 2 | fifo | 200 | 66.68 | 71.32 | 1.61 | 60.1% | 20.0% | 20.0% |
+| 2 | fair | 200 | 74.94 | 80.11 | 1.50 | 60.0% | 20.0% | 20.0% |
+| 3 | fifo | 200 | 62.36 | 66.78 | 1.66 | 60.0% | 20.0% | 20.0% |
+| 3 | fair | 200 | 71.63 | 74.78 | 1.55 | 60.0% | 20.0% | 20.0% |
+
+Waiting time in seconds from creation to first execution. Counts sum the observations across seeds. Each time is the mean of three per-run statistics.
+
+| Tenant | Class | FIFO n | p50 | p95 | Max | Fair n | p50 | p95 | Max |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| alice | short | 180 | 20.20 | 66.06 | 69.98 | 180 | 39.52 | 74.82 | 77.39 |
+| alice | long | 180 | 27.20 | 62.36 | 69.25 | 180 | 47.55 | 73.37 | 76.47 |
+| bob | short | 60 | 33.74 | 64.64 | 65.70 | 60 | 15.49 | 33.94 | 35.16 |
+| bob | long | 60 | 32.42 | 64.80 | 68.26 | 60 | 13.07 | 34.21 | 35.92 |
+| carol | short | 60 | 20.53 | 61.60 | 66.79 | 60 | 10.90 | 32.38 | 33.75 |
+| carol | long | 60 | 21.27 | 61.70 | 65.98 | 60 | 13.43 | 32.39 | 34.53 |
+
+### Additional overload experiments
+
+The single burst uses whole-run work shares. Flow experiments use cumulative shares at the last sample with full capacity and a backlog.
+
+| Stream | Policy | n | Wait p95 s | Peak queue | alice | bob | carol |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 1 | 1 | 2 | 0 | 5 | 0 | 78 |
+| Single burst | fifo | 120 | 92.13 | 111.0 | 33.3% | 33.3% | 33.3% |
+| Single burst | fair | 120 | 92.99 | 111.0 | 33.3% | 33.4% | 33.3% |
+| Balanced flow | fifo | 120 | 44.82 | 92.0 | 33.1% | 33.4% | 33.4% |
+| Balanced flow | fair | 120 | 44.05 | 91.0 | 34.3% | 32.8% | 32.9% |
+| Imbalanced flow | fifo | 120 | 55.93 | 93.0 | 52.8% | 24.4% | 22.8% |
+| Imbalanced flow | fair | 120 | 61.15 | 93.0 | 36.1% | 33.6% | 30.3% |
 
-### Load (mean over 3 seeds, alice submits 3x bob/carol)
+With the admission limit set to 4, the API returned **HTTP 429 for 31 of 40** requests. 9 succeeded and 0 expired.
 
-| Metric | FIFO | Fair |
-| --- | --- | --- |
-| Completed / run | 200.00 | 200.00 |
-| Waiting p50 (s) | 8.07 | 5.95 |
-| Waiting p95 (s) | 33.01 | 35.41 |
-| Waiting max (s) | 35.15 | 37.80 |
-| Throughput (jobs/s) | 2.54 | 2.51 |
-| Max queue length (observed) | 85.7 | 86.7 |
-| Max oldest-queued age (s) | 34.8 | 37.3 |
-| Scheduler rollover_count | 3 | 4 |
-| Rejected (HTTP 429) / expired | 0 / 0 | — |
-| Concurrency violations | 0 | 0 |
-| **Processed-work share** alice / bob / carol | 0.600/0.200/0.200 | 0.600/0.200/0.200 |
-| **Steady max queue** (below capacity) | 1.00 | 1.00 |
-| **Burst max queue** (above capacity) | 85.67 | 86.67 |
-| Queue grew in burst (all seeds) | True | True |
-| Recovery drained to 0 (all seeds) | True | True |
+### Live arXiv and DeepSeek
 
-Per-group waiting time (n and p95, separated by policy):
+1. [How do researchers evaluate retrieval-augmented generation?](measurements/literature_summary/example_summary.md) — [per-call data](measurements/literature_summary/real_llm_results.json) · `deepseek-chat`
+2. [Which approaches address cold start in recommender systems?](measurements/literature_summary/example_summary_recommendation.md) — [per-call data](measurements/literature_summary/real_llm_recommendation_results.json) · `deepseek-chat`
 
-| group | FIFO n | FIFO p95 (s) | FIFO max (s) | Fair n | Fair p95 (s) | Fair max (s) |
-| --- | --- | --- | --- | --- | --- | --- |
-| alice:short | 180 | 34.05 | 35.15 | 180 | 36.60 | 37.80 |
-| alice:long | 180 | 33.29 | 34.61 | 180 | 35.69 | 37.06 |
-| bob:short | 60 | 13.15 | 14.40 | 60 | 7.55 | 7.93 |
-| bob:long | 60 | 13.64 | 14.47 | 60 | 7.99 | 9.00 |
-| carol:short | 60 | 10.01 | 11.40 | 60 | 5.59 | 6.10 |
-| carol:long | 60 | 9.85 | 11.23 | 60 | 6.34 | 6.60 |
+| Run | State | Publications | Papers | PDFs | Relevant | Calls | Input tokens | Output tokens | Model s | Total s |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | SUCCEEDED | 1 | 3 | 3 | 3 | 3 | 33,584 | 1,293 | 7.29 | 44.81 |
+| 2 | SUCCEEDED | 1 | 3 | 3 | 3 | 3 | 32,737 | 1,588 | 13.94 | 21.19 |
 
-### Backlog-contention (same 120-job burst, both policies)
-
-| Metric | FIFO | Fair |
-| --- | --- | --- |
-| Completed | 120 | 120 |
-| Max queue length | 112.0 | 110.0 |
-| Max oldest-queued age (s) | 97.6 | 95.8 |
-| Waiting p95 (s) | 91.9 | 91.5 |
-| all_users_completed | True | True |
-| Concurrency violations | 0 | 0 |
-| Processed-work share alice/bob/carol | 0.333/0.333/0.334 | 0.333/0.333/0.334 |
-
-### Sustained-overload (continuous 3-user flow, both policies, same seed)
-
-| Metric | FIFO | Fair |
-| --- | --- | --- |
-| Completed / submitted | 120 | 120 |
-| Waiting p50 (s) | 21.40 | 20.32 |
-| Waiting p95 (s) | 41.79 | 41.21 |
-| Max queue length | 90.0 | 90.0 |
-| Max oldest-queued age (s) | 43.9 | 43.0 |
-| Rejected (HTTP 429) / expired | 0 / 0 | 0 / 0 |
-| all_users_completed (no starvation) | True | True |
-| Processed-work share alice/bob/carol | 0.334/0.333/0.334 | 0.333/0.334/0.333 |
-
-### Imbalanced sustained-overload fairness (alice ~3x bob/carol, both policies, same seed)
-
-Work share per user measured DURING sustained overload (before full drain):
-
-| user | FIFO share | Fair share |
-| --- | --- | --- |
-| alice | 0.517 | 0.346 |
-| bob | 0.252 | 0.341 |
-| carol | 0.232 | 0.313 |
-
-| Metric | FIFO | Fair |
-| --- | --- | --- |
-| Completed / submitted | 120 | 120 |
-| Max queue length | 93.0 | 91.0 |
-| Max oldest-queued age (s) | 56.8 | 63.8 |
-| all_users_completed (no starvation) | True | True |
-| Others got resources (bob/carol non-zero) | True | True |
-
-### Queue-limit rejection (QUEUE_LIMIT=4)
-
-Submitted 40, **32 rejected (HTTP 429)**, 8 admitted (8 succeeded, 0 expired).
-
-### Real LLM run (DeepSeek)
-
-- Provider: **deepseek** · Model: **deepseek-chat** · State: **SUCCEEDED**
-- Authenticated requests: **3** (every per-call record `authenticated=true`)
-- Tokens: prompt 46129 + completion 1950 = **48079**
-- Latency (sum of calls): **17.689 s**
-- Cost: not computed: the DeepSeek API response carries no cost metadata and pricing is tier/region dependent; per-call prompt/completion tokens are recorded so cost can be derived given a known rate
-- Mock-difference (output ≠ deterministic mock template): **True**
-- Publication: `job-a98353dc29bb` · [Complete summary](measurements/literature_summary/example_summary.md)
+The two publications used **69,202 tokens** across 6 authenticated responses. PDFs count papers with extracted text. The model also sees the abstracts. Model time sums response latencies. Total time includes retrieval, workflow coordination, automated approval and observation of the terminal state.
 
 <!-- AUTO-TABLES:END -->
 
-## Recovery and event lifecycle
+## Interpretation
 
-S0 measures a no-failure baseline. S1/S2 distinguish recovered and exhausted
-transient failures; S3 tests a permanent error without retries. S4 commits the
-publication before losing its acknowledgment. The unique publication key prevents
-duplicate logical publication on retry. S5 restarts while waiting between steps;
-S6 interrupts an active call. S8 kills the worker after plan_search completes and
-before search is scheduled, using a durable boundary timer: automatic continuation
-and attempt counts establish that completed work was not rerun. S7 exercises a
-three-step budget; S9 changes worker configuration on restart and verifies the
-creation-time budget remains authoritative.
+### Recovery and idempotency
 
-Recovery latency is measured from a worker-ready marker to the first resumed
-Activity, separately from process startup and final completion. An interrupted
-call can wait for its Activity timeout and retry backoff. For S5 and S6 the job
-was already at WAITING_EVENT when the worker restarted, so the "first resumed
-Activity" is the work that follows an external approval; awaiting approval is
-observable independently of resuming an Activity, which is why ready→WAITING
-(11.58 s) can be recorded before ready→first activity (11.71 s). S8 measures the
-cleaner case — a restart between two scheduled Activities — so its ready→first
-activity is the authoritative restart cost. Physical LLM/tool calls can repeat;
-the reported extra calls quantify that consequence. Simulators have no token
-charge. No single physical LLM-call guarantee is claimed.
+S0 and S1 isolate the cost of a failed first publication attempt. S2 sets
+the retry limit to two and injects five transient search failures. The
+workflow stops after the second attempt and records the cause. S3 fails
+immediately on a permanent error. S4 commits before simulating a lost
+acknowledgment. Its retry reads the same row. The count of duplicate
+**logical** side effects is zero.
 
-E1–E6 test on-time approval, missing approval, duplicate delivery, late approval
-after cancellation, races and restart during waiting. E7 releases approval and
-cancellation while publication is already in flight, with deadline expiry before
-completion. Its deadline measurement is a timestamp comparison. The experiment
-tests the documented publication boundary and terminal immutability. E8 is the
-literal three-way race the earlier scenarios only approximate: while the job is
-still genuinely awaiting approval (WAITING_EVENT, no decision made yet), an
-approval, a cancellation and the deadline are released from a single barrier, so
-the winner is not predetermined. The primary approval genuinely competes
-(recorded outcome approved) against the cancellation, which won via the
-race-resolution rule; the job reached exactly one terminal state, the losing
-event was ignored, and the terminal state did not mutate. E8 therefore exercises
-the same invariants as E7 (single terminal transition, immutability) from the
-decision point, not after it. Event and cancellation latencies are measured over
-30 jobs per metric (31 for the approval-to-transition metric, which includes E1),
-so the p50/p95 come from a meaningful sample rather than a handful of observations.
-The figures still include client request/polling overhead and reflect a local dev
-server, so they are comparable against the other local measurements rather than a
-production tail-latency estimate. Cancellation latency measures a safe boundary,
-not immediate abortion of an external operation.
+S5 restarts while the draft is waiting. The post-restart step time includes
+the driver's approval. S8 is the stronger test of automatic recovery. A
+five-second durable timer separates planning from search. The driver kills
+the worker during this pause. Search is the first step on the replacement
+worker, before any approval or other external signal. The planning attempt
+sequence stays at `[1]`.
 
-## Load design and interpretation
+S6 kills the worker during a simulated three-second model call. The replacement
+waits for the original attempt to time out and for retry backoff. The
+experiment sets a ten-second per-attempt timeout. With a remote provider,
+the first request could have completed and incurred a charge despite the
+missing result. The simulator used no tokens. The extra call is the measured
+recovery cost. S7 checks the step cap and S9 shows that changing a worker's
+environment during recovery leaves the creation-time cap in force.
 
-All six main runs completed all 200 jobs with zero concurrency violations and
-drained their queues after the burst. Fair scheduling reduced overall median
-waiting from 8.07 to 5.95 seconds and improved bob/carol's tails, while increasing
-alice's tail and overall p95 from 33.01 to 35.41 seconds. Throughput was similar:
-2.54 versus 2.51 jobs/second. This is a user-isolation trade-off, not a universal
-latency improvement. During imbalanced saturation, alice's measured work share
-was 0.517 under FIFO and 0.346 under fair, with correspondingly larger shares for
-the other users. The rejection experiment refused 32 of 40 submissions and
-completed all eight admitted jobs. Recovery and event runs produced no duplicate
-logical publications or terminal-state mutations.
+Job duration uses creation and terminal timestamps. Worker readiness is
+recorded just before polling begins. The first-step measurement uses the
+first correlated Activity start after that marker. It includes task delivery
+and replay. Kill-to-ready measures process replacement. Ready-to-terminal
+includes driver observation latency. These are individual fault injections,
+so they establish behavior and illustrate costs without estimating a tail
+distribution for recovery.
 
-The main comparison uses 200 jobs per run: alice submits 120, bob and carol 40 each,
-split equally between short and long classes. Each user/class has at least 20
-observations per run. Seeds 1, 2 and 3 define identical incoming streams for FIFO
-and fair. Forty steady arrivals precede a 160-job burst and recovery. The shared
-resource limits are 12 global slots and four per tenant, with admission limit 400.
-Snapshot CSVs capture queue length, active execution and oldest queued age.
+### External events and races
 
-Per-tenant limits isolate the heavy submitter under both policies. Round-robin
-changes which eligible tenant receives the next free slot; it need not improve
-overall p95 or throughput. Long nonpreemptive execution segments still delay short
-jobs. A separate 120-job contention run uses two slots and one per tenant.
-Sustained-load runs measure progress under continued arrivals; the imbalanced
-variant compares work shares during saturation, before the backlog drains.
+The approval and cancellation samples use independent jobs. Server latency
+runs from the HTTP handler's recorded receipt to the worker log immediately
+after the corresponding SQLite transition. The client also times submission
+through its first successful observation, including HTTP confirmation and
+polling. The client checks the registry separately for terminal persistence.
+An observed stop means `CANCELLED` at a safe boundary. Outstanding external
+requests may have already executed. Most approval samples use a short
+simulated delay of 50 ms, while cancellation interrupts running jobs with
+400 ms steps.
 
-Processed-work share sums Activity execution seconds per tenant; completed-job
-share is a distinct metric. After all accepted work drains, work share reflects
-the submitted mix, so it alone does not prove fairness. During-overload shares,
-per-group waiting distributions and continued tenant progress provide the more
-useful comparison. Finite experiments show no observed starvation, not a bound
-for arbitrary infinite workloads. The separate small-admission-limit test measures
-observable HTTP 429 rejection rather than hiding rejected work from the load study.
+E3 sends one event ID twice and then a distinct approval. The first valid
+decision is final. Delivery attempts and deduplicated outcomes describe the
+same repeat from two perspectives and must be counted separately. E4 tests
+a late approval against an already cancelled job. E6 verifies both the exact
+deadline and the pending approval ID after a restart.
 
-## Persistence, races and responsibility boundaries
+E5 releases a blocked publication, a second approval request and cancellation
+from one barrier. E7 holds publication open across the deadline. In both
+cases successful publication is final. E8 submits the **first** decision and
+a cancellation near the deadline while the job is waiting. Cancellation or
+timeout can win before publication. Each race must record one terminal
+transition, with no subsequent mutation. No distribution of race outcomes
+is inferred from these trials.
 
-Temporal history stores authoritative job progress, completed Activity results,
-timers and signals. SQLite stores creation keys, the status projection, publication
-keys and the delivery outbox. A workflow-task restart replays history and resumes
-the next step; a failure after event registration is recovered by outbox relay.
-Creation interrupted before submission requires an idempotent client retry.
+### Load design and interpretation
 
-Application code implements publication deduplication, event identity/conflict
-checks, approval correlation, cancellation boundaries, admission and scheduling.
-Temporal provides durable orchestration, retries, timers and replay. Physical
-signal delivery is at-least-once; repeated logical actions are guarded by IDs and
-state. At boundaries cancellation precedes deadline expiry. Publication already
-in flight can commit and succeed after either event; terminal state is immutable.
+Each policy receives the same planned stream for seeds 1, 2 and 3. Jobs are
+shuffled within a fixed composition. Alice submits 120 and Bob and Carol
+submit 40 each, split evenly between short and long. Each job has one
+research pass and automated approval. Timed steps use 30 ms or 250 ms.
+Both policies have four slots, a per-tenant cap of three, and admission
+capacity of 400. Each pair runs FIFO first, then round robin.
 
-A premature approval (submitted while the job was not yet awaiting approval) is
-stamped at submission from the workflow's authoritative state and persisted with
-the delivery. The workflow rejects it as `late_approval` even if an outbox relay
-delivers it after the job reached `WAITING_EVENT` — a premature approval never
-becomes a valid approval across a crash/recovery.
+- **Steady load** schedules one arrival per second through 40 s, below
+  measured throughput. The queue stays small.
+- **Burst** schedules 160 more arrivals at 80 ms intervals through 52.8 s.
+  Submission is synchronous. Actual arrival times can slip, and the sampled
+  peak can occur after the planned burst ends. The per-job CSV files retain
+  creation times and keys, and the digest identifies the planned input.
+- **Recovery** stops submissions and waits for four successive empty samples
+  with every job terminal. Drain time starts at the planned end of the burst.
 
-Waiting for approval holds an admission place but releases execution capacity.
-Approved jobs reacquire a slot. Fair scheduling rotates tenants over new and
-resumed work, with oldest-first order within each tenant. Admission bounds total
-nonterminal work and rejects overflow. Continue-as-new preserves active state and
-completed results while limiting workflow-history growth.
+Waiting time measures creation to the **first** start. The oldest queued age
+is sampled from the scheduler, which also includes approved continuations
+waiting for capacity. Both are useful because approval can introduce another
+queueing delay. Throughput divides completed jobs by the interval from first
+creation to last completion. The snapshot files contain running, waiting,
+queued and active totals over time. Samples can miss short spikes. The
+scheduler itself enforces limits before dispatch.
 
-## Verification and limits
+Round robin admits one eligible tenant at a time in cyclic order. Among jobs
+of the same tenant the oldest eligible entry wins. FIFO selects the oldest
+eligible entry globally. Both skip tenants at their cap. There is one priority.
+Segments are nonpreemptive. A short job can sit behind a long job even when
+its tenant is next. As the smaller backlogs drain, the remaining tenant
+can use only three of four slots. This helps explain why better minority
+latency comes with a longer drain and lower throughput.
 
-The automated suite includes 36 unit/literature tests and 57 integration tests covering
-idempotency, terminal states, cancellation, concurrency, outbox recovery and
-rollovers. Integration teardown checks zero remaining workflows on its test queue.
-make report reproduces all simulated experiments; make exp-real-llm separately
-reproduces the authenticated model run. make exp-validate checks measurement
-completeness, invariants and generated-table consistency.
+Whole-run work shares converge toward the input mix once every job finishes.
+For a view during saturation, the supplemental flows schedule 120 jobs
+at 100 ms intervals with four global slots and two per tenant. The imbalanced
+flow uses a 60/20/20 split. The single burst uses two slots and one per
+tenant. Work is accumulated Activity execution time, including simulated
+delays. It excludes approval waits. Shares at the last saturated sample are
+cumulative and depend on job durations. Equal turns cannot guarantee equal
+CPU time. All tenants made progress in these finite runs. Continued excess
+demand eventually exhausts the admission budget and new requests receive
+HTTP 429. Per-tenant scheduling alone cannot reserve admission capacity.
 
-The real run's complete output is measurements/literature_summary/example_summary.md.
-It is a single functional demonstration, not a model throughput study. Its recorded
-tokens permit cost calculation with an applicable price; no monetary price is
-assumed. Search is bounded, source PDFs can be unavailable, and human approval
-remains necessary for model-generated factual summaries. The local SQLite/filesystem
-setup demonstrates worker recovery, not resilience to loss of the host or storage.
+Three seeds and small per-group tails limit precision. The dev server,
+polling, serial submission and fixed policy order affect absolute timings.
+Treat the comparison as an observation of this workload.
+
+### Live-model boundaries
+
+An [initial diagnostic run](measurements/literature_summary/live_search_diagnostic.json)
+spent 98 tokens on planning, then failed on an arXiv timeout and a subsequent
+HTTP 429. It published nothing. The original search discarded successful
+results if a later query failed. The revised planner asks for a single focused
+initial query. The tool spaces requests, waits longer after throttling and
+preserves partial evidence with an explicit warning when a later query has
+a transient failure. The two successful runs above were recorded after the
+fix. The diagnostic tokens are excluded from their totals.
+
+The live runner uses public arXiv material and an authenticated DeepSeek
+endpoint. It limits each search to three records and allows one follow-up.
+A PDF can fall back to its abstract. A reviewer's relevance judgment and
+the model's claims still require human scrutiny. The experiment automates
+approval to exercise the publication path. It checks the approved text,
+saved file and downloaded publication for equality and records the SHA-256
+digest. Token counts are provider-reported per successful response. A
+billed amount was unavailable. Failed connections and requests without
+a usable response cannot be priced from these records.
+
+## Six design answers
+
+| Question | Answer |
+| --- | --- |
+| Where is job state stored? | Temporal history owns progress, timers and completed results. SQLite stores HTTP identities, delivery attempts, projections, work counters and publications. The filesystem holds Markdown copies. |
+| What if a process dies between updating state and emitting the next event? | Temporal replays the last committed history and reschedules unfinished work. The API commits each pending event before signaling it. A relay resumes after restart. An interrupted creation can be retried under the same key. |
+| What may repeat? | A physical Activity, HTTP call or Signal may repeat. Timeouts and capped retries bound work. Event IDs protect decisions. A unique publication ID protects the logical registration. |
+| How are races settled? | History orders events. At a normal boundary cancellation precedes expiry. A successful publication already in progress wins. Terminal states stay fixed. |
+| What ensures fairness under pressure? | Round robin across eligible tenants, oldest first within each, plus global and tenant caps. Approval frees a slot. The admission limit rejects excess work. |
+| Which layer provides each guarantee? | Temporal supplies history, replay, retries, timers, Signals and task delivery. Application code supplies budgets, deduplication, the SQLite outbox, race rules, admission and fair dispatch. |

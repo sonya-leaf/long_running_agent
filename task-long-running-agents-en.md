@@ -62,7 +62,7 @@ You must include at least one step at which the agent chooses its next action: c
 
 You must demonstrate at least one run with a real LLM, either local or available through an API. For load experiments and reproducible failure scenarios, you may use deterministic LLM and tool simulators with configurable delays and errors. You must report real-model and simulated results separately.
 
-> **Implementation:** `experiments/run_real_llm.py` forces the DeepSeek adapter and live arXiv retrieval, records authenticated calls/tokens, and verifies output differs from the mock template. Evidence is stored separately in `real_llm_results.json` and `example_summary.md`. Failure/event/load experiments force deterministic adapters and produce separate JSON/CSV artifacts and report tables.
+> **Implementation:** `experiments/run_real_llm.py` forces the DeepSeek adapter and live arXiv retrieval, records authenticated calls and tokens, and verifies that the approved draft matches both the saved file and the published copy. Evidence is stored separately in `real_llm_results.json` and `example_summary.md`. Failure/event/load experiments force deterministic adapters and produce separate JSON/CSV artifacts and report tables.
 
 ## General Requirements
 
@@ -127,7 +127,7 @@ You must reproduce the following scenarios and verify the expected behavior:
 | The worker is terminated between two steps. | Processing resumes after restart; steps with durably persisted results are not executed again. | S5 and stricter S8 in `experiments/run_failures.py`; S8 kills after planning completes and before search is scheduled. Attempt logs verify completed work is not repeated. |
 | The worker is terminated during an LLM or tool call. | After a timeout or detection of worker loss, the step resumes according to the retry policy. You must account for an uncertain external call outcome in your report. | S6 synchronizes with an active Activity, kills the worker, observes timeout/retry, and records one extra physical call. `report/REPORT.md` discusses uncertain outcomes. |
 | An external side effect has occurred, but no acknowledgment is received. | A retry does not create a duplicate logical publication. | S4 enables lost-ack injection, ends `SUCCEEDED`, and asserts publication count equals one. |
-| A transient error occurs repeatedly. | Bounded retries with delays are applied; once attempts are exhausted, the job reaches a terminal status with a clear explanation. | S2 injects repeated transient failures and checks `FAILED`, three attempts, and a clear error. S1 verifies recovery; S3 verifies no retry for a permanent error. |
+| A transient error occurs repeatedly. | Bounded retries with delays are applied; once attempts are exhausted, the job reaches a terminal status with a clear explanation. | S2 injects repeated transient failures and checks `FAILED`, two configured attempts, and a clear error. S1 verifies recovery; S3 verifies no retry for a permanent error. |
 
 You do not need to guarantee a single physical LLM call when a response is lost. You must distinguish repeated computation from duplicate side effects and explicitly describe the guarantees you achieved. Any exactly-once claim must be limited to the operations and system boundaries for which you have demonstrated that guarantee.
 
@@ -217,7 +217,7 @@ You must reproduce the following scenarios:
 
 5. Approval, cancellation, and step completion occur almost simultaneously: the outcome follows your documented race-resolution rule.
 
-   > **Implementation:** E5, E7, and literal three-way race E8 use barriers. Race integration tests assert the documented rule before and after publication.
+   > **Implementation:** E5 races two requests with publication release. E7 crosses the deadline during publication. E8 races the first decision and cancellation near expiry. Race integration tests assert the documented rule before and after publication.
 
 6. The worker restarts while waiting: the wait state, deadline, and correlation are preserved.
 
@@ -300,10 +300,10 @@ You must collect and explain the following metrics:
 | Metric | What it shows | Implementation and reporting |
 | --- | --- | --- |
 | p50/p95 waiting time by user and job class | How scheduling affects different groups of jobs. | `metrics.compute_metrics` produces per-group distributions with sample counts; `report_gen.load_tables` renders them. |
-| Maximum waiting time and age of the oldest queued job | Whether there are signs of starvation. | Job timestamps provide `wait_max`; `/load` snapshots use `SchedulerWorkflow.get_load.oldest_queued_age` and write CSV. |
+| Maximum waiting time and age of the oldest queued job | Whether there are signs of starvation. | Job timestamps provide `wait_max`; `/load` snapshots use `SchedulerWorkflow.get_load().oldest_queued_age_seconds` and write CSV. |
 | Completed jobs per second | Processing throughput. | `metrics.compute_metrics` calculates throughput from creation/completion timestamps. |
 | Queue length and active steps over time | How the system limits workload and recovers. | `run_load.run_once` samples `/load` into CSV with queued/running/waiting/active counters and continuously checks limits. |
-| Rejected jobs and jobs whose deadlines have expired | The cost of your chosen overload policy. | The driver counts HTTP 429; `compute_metrics` counts `REJECTED`/`TIMED_OUT`. The queue-limit run records 32 rejected of 40. |
+| Rejected jobs and jobs whose deadlines have expired | The cost of your chosen overload policy. | The driver counts HTTP 429; `compute_metrics` counts `REJECTED`/`TIMED_OUT`. The queue-limit run records the exact rejection count in `rejection_results.json`. |
 | Share of processed work by user | Whether resource allocation matches the configured quotas or weights. | `JobRegistry.record_work`, `read_work_totals`, and `compute_metrics` calculate per-user Activity-time shares, including during saturation. |
 
 Fair scheduling does not have to improve every metric. You must explain the trade-offs between throughput, latency, priorities, and user isolation.
@@ -328,7 +328,7 @@ You must submit:
 
 4. Automated checks for key guarantees: idempotency, recovery, terminal states, cancellation, and concurrency limits.
 
-   > **Implementation:** Unit/literature tests and 57 integration tests cover idempotency, outbox recovery, terminal states, cancellation/races, deadlines, admission, rollovers, fairness, and concurrency. `tests/run_integration_suite.py` boots an isolated stack and verifies cleanup.
+   > **Implementation:** Unit/literature tests and 59 integration tests cover idempotency, outbox recovery, terminal states, cancellation/races, deadlines, admission, rollovers, fairness, and concurrency. `tests/run_integration_suite.py` boots an isolated stack and verifies cleanup.
 
 5. A report containing environment details, raw measurements, tables or charts, and an explanation of the results.
 
@@ -344,7 +344,7 @@ You must include everything in a Git repository. In your report, you must also a
 
 - What happens if a failure occurs between a state update and publication of the next event?
 
-  > **Implementation/answer:** Temporal records commands/history and replays an interrupted Workflow Task. For API-to-Workflow delivery, `register_event` transactionally stores a pending outbox row and `_replay_outbox/_relay_once` retries it.
+  > **Implementation/answer:** Temporal records commands/history and replays an interrupted Workflow Task. For API-to-Workflow delivery, `register_event` transactionally stores a pending outbox row and `_outbox_relay/_relay_once` retries it.
 
 - Which operations may be repeated, and how do you limit the consequences of retries?
 

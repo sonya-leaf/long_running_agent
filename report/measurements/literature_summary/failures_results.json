@@ -2,12 +2,35 @@
   "scenario": "literature_summary",
   "S0_baseline_no_failure": {
     "state": "SUCCEEDED",
-    "completion_seconds": 3.11,
-    "publications": 1
+    "completion_seconds": 3.067,
+    "publications": 1,
+    "attempts": {
+      "plan_search": [
+        1
+      ],
+      "search": [
+        1
+      ],
+      "review_papers": [
+        1
+      ],
+      "outline_summary": [
+        1
+      ],
+      "summarize_papers": [
+        1
+      ],
+      "save_report": [
+        1
+      ],
+      "publish": [
+        1
+      ]
+    }
   },
   "S1_transient_retry_success": {
     "state": "SUCCEEDED",
-    "completion_seconds": 4.13,
+    "completion_seconds": 4.133,
     "publications": 1,
     "attempts": {
       "plan_search": [
@@ -36,32 +59,81 @@
   },
   "S2_transient_exhausted": {
     "state": "FAILED",
-    "error": "transient errors exhausted after retries: transient error 2/5 injected on step '",
+    "error": "transient errors exhausted after retries: transient error 2/5 injected on step 'search'",
     "search_attempts": 2,
     "search_attempt_numbers": [
       1,
       2
     ],
-    "max_attempts_configured": 2
+    "max_attempts_configured": 2,
+    "completion_seconds": 1.571,
+    "publications": 0,
+    "attempts": {
+      "plan_search": [
+        1
+      ],
+      "search": [
+        1,
+        2
+      ]
+    }
   },
   "S3_permanent": {
     "state": "FAILED",
     "error": "permanent error: permanent error injected on step 'review_papers'",
-    "review_papers_attempts": 1
+    "review_papers_attempts": 1,
+    "completion_seconds": 1.04,
+    "publications": 0,
+    "attempts": {
+      "plan_search": [
+        1
+      ],
+      "search": [
+        1
+      ],
+      "review_papers": [
+        1
+      ]
+    }
   },
   "S4_lost_ack": {
     "state": "SUCCEEDED",
     "publications": 1,
-    "publish_attempts": 2
+    "publish_attempts": 2,
+    "completion_seconds": 4.481,
+    "attempts": {
+      "plan_search": [
+        1
+      ],
+      "search": [
+        1
+      ],
+      "review_papers": [
+        1
+      ],
+      "outline_summary": [
+        1
+      ],
+      "summarize_papers": [
+        1
+      ],
+      "save_report": [
+        1
+      ],
+      "publish": [
+        1,
+        2
+      ]
+    }
   },
   "S5_restart_between_steps": {
     "state_after_restart": "WAITING_EVENT",
     "recovery": {
-      "kill_to_ready_s": 0.98,
-      "ready_to_first_activity_s": 11.71,
-      "ready_to_waiting_s": 11.58,
-      "ready_to_complete_s": 12.16,
-      "complete_s_from_kill": 13.14
+      "kill_to_ready_s": 1.07,
+      "ready_to_first_activity_s": 13.09,
+      "ready_to_waiting_s": 13.01,
+      "ready_to_complete_s": 13.58,
+      "complete_s_from_kill": 14.65
     },
     "attempts": {
       "plan_search": [
@@ -95,15 +167,41 @@
   },
   "S5_final": {
     "state": "SUCCEEDED",
-    "publications": 1
+    "publications": 1,
+    "completion_seconds": 17.142,
+    "attempts": {
+      "plan_search": [
+        1
+      ],
+      "search": [
+        1
+      ],
+      "review_papers": [
+        1
+      ],
+      "outline_summary": [
+        1
+      ],
+      "summarize_papers": [
+        1
+      ],
+      "save_report": [
+        1
+      ],
+      "publish": [
+        1
+      ]
+    }
   },
   "S6_restart_during_call": {
+    "interrupted_step": "plan_search",
+    "attempt_timeout_s": 10.0,
     "recovery": {
-      "kill_to_ready_s": 0.99,
-      "ready_to_first_activity_s": 58.59,
-      "ready_to_waiting_s": 73.97,
-      "ready_to_complete_s": 77.67,
-      "complete_s_from_kill": null
+      "kill_to_ready_s": 1.01,
+      "ready_to_first_activity_s": 9.68,
+      "ready_to_waiting_s": 24.93,
+      "ready_to_complete_s": 28.59,
+      "complete_s_from_kill": 29.6
     },
     "attempts": {
       "plan_search": [
@@ -134,15 +232,53 @@
   },
   "S6_final": {
     "state": "SUCCEEDED",
-    "publications": 1
+    "publications": 1,
+    "completion_seconds": 29.556,
+    "attempts": {
+      "plan_search": [
+        1,
+        2
+      ],
+      "search": [
+        1
+      ],
+      "review_papers": [
+        1
+      ],
+      "outline_summary": [
+        1
+      ],
+      "summarize_papers": [
+        1
+      ],
+      "save_report": [
+        1
+      ],
+      "publish": [
+        1
+      ]
+    }
   },
   "S7_max_steps_exhausted": {
     "state": "FAILED",
     "error": "max steps exceeded (3)",
     "max_steps_configured": 3,
     "max_loop_iterations": 20,
-    "steps_executed": 4,
+    "steps_executed": 3,
     "steps": {
+      "plan_search": [
+        1
+      ],
+      "search": [
+        1
+      ],
+      "review_papers": [
+        1
+      ]
+    },
+    "completion_seconds": 1.377,
+    "publications": 0,
+    "attempts": {
       "plan_search": [
         1
       ],
@@ -157,11 +293,11 @@
   "S8_recovery_between_steps": {
     "state_after_restart": "WAITING_EVENT",
     "recovery": {
-      "kill_to_ready_s": 1.17,
-      "ready_to_first_activity_s": 12.78,
-      "ready_to_waiting_s": 14.53,
-      "ready_to_complete_s": 15.17,
-      "complete_s_from_kill": null
+      "kill_to_ready_s": 1.13,
+      "ready_to_first_activity_s": 12.7,
+      "ready_to_waiting_s": 14.43,
+      "ready_to_complete_s": 15.02,
+      "complete_s_from_kill": 16.15
     },
     "steps_paused_after": [
       "plan_search"
@@ -198,13 +334,51 @@
   },
   "S8_final": {
     "state": "SUCCEEDED",
-    "publications": 1
+    "publications": 1,
+    "completion_seconds": 17.864,
+    "attempts": {
+      "plan_search": [
+        1
+      ],
+      "search": [
+        1
+      ],
+      "review_papers": [
+        1
+      ],
+      "outline_summary": [
+        1
+      ],
+      "summarize_papers": [
+        1
+      ],
+      "save_report": [
+        1
+      ],
+      "publish": [
+        1
+      ]
+    }
   },
   "S9_config_snapshot_replay": {
     "state": "FAILED",
     "error": "max steps exceeded (3)",
     "creation_cap": 3,
     "restart_max_steps_env": 4,
-    "honored_creation_config": true
+    "honored_creation_config": true,
+    "completion_seconds": 12.395,
+    "publications": 0,
+    "attempts": {
+      "plan_search": [
+        1,
+        2
+      ],
+      "search": [
+        1
+      ],
+      "review_papers": [
+        1
+      ]
+    }
   }
 }

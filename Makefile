@@ -10,7 +10,7 @@ DOCKER_EXPERIMENTS := $(addprefix docker-,$(EXPERIMENTS))
 .NOTPARALLEL:
 .PHONY: help setup dev demo server worker api test test-unit test-integration \
   integration-suite test-dashboard lint format check clean $(EXPERIMENTS) \
-  exp-real-llm report-gen exp-validate report docker-config docker-build \
+  exp-real-llm exp-real-pair report-gen exp-validate report docker-config docker-build \
   docker-up docker-down docker-reset docker-logs docker-ps docker-temporal \
   docker-test docker-integration docker-exp-validate docker-report-gen \
   docker-report $(DOCKER_EXPERIMENTS)
@@ -91,6 +91,10 @@ $(EXPERIMENTS) report-gen exp-validate:
 
 exp-real-llm:
 	HARNESS_FORCE_MOCK=0 $(PY) -m experiments.run_real_llm
+
+exp-real-pair:
+	HARNESS_FORCE_MOCK=0 LITERATURE_REQUEST= $(PY) -m experiments.run_real_llm --case evaluation
+	HARNESS_FORCE_MOCK=0 LITERATURE_REQUEST= $(PY) -m experiments.run_real_llm --case recommendation
 
 report: $(EXPERIMENTS) report-gen exp-validate
 

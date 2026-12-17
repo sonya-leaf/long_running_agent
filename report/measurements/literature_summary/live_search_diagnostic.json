@@ -1,0 +1,35 @@
+{
+  "request": "How do researchers evaluate retrieval-augmented generation?",
+  "state": "FAILED",
+  "created_iso": "2026-12-17T21:01:52.152833+00:00",
+  "completed_iso": "2026-12-17T21:02:56.397640+00:00",
+  "publications": 0,
+  "attempts": [
+    {
+      "step": "plan_search",
+      "attempt": 1,
+      "result": "SUCCEEDED"
+    },
+    {
+      "step": "search",
+      "attempt": 1,
+      "result": "ReadTimeout"
+    },
+    {
+      "step": "search",
+      "attempt": 2,
+      "result": "HTTP 429"
+    }
+  ],
+  "model_responses": [
+    {
+      "provider": "deepseek",
+      "base_url": "https://api.deepseek.com",
+      "model": "deepseek-chat",
+      "authenticated": true,
+      "prompt_tokens": 66,
+      "completion_tokens": 32,
+      "latency": 1.044
+    }
+  ]
+}

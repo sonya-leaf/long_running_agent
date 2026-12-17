@@ -1,265 +1,312 @@
-# arXiv Related-Work Summary Harness
+# Fieldnotes
 
-A durable agent that searches arXiv for papers relevant to a user's request and
-writes a cited literature summary. Temporal manages execution and recovery;
-application code implements admission, fair scheduling, event deduplication and
-idempotent publication.
+A local workspace for **long-running literature reviews**. Submit a research
+question, inspect the draft, then approve, reject or cancel. Temporal keeps
+progress across worker restarts. A local publication service registers each
+approved report under a unique ID.
 
-## Workflow
+[Evaluation and charts](report/REPORT.md) · [Raw measurements](report/measurements/literature_summary/) · [Published example](report/measurements/literature_summary/example_summary.md) · [Assignment](task-long-running-agents-en.md)
 
-```text
-user request
-    ↓
-LLM plans arXiv search queries
-    ↓
-system searches arXiv
-    ↓
-LLM reviews the retrieved papers
-    ├─ specific evidence gap → narrower arXiv search → LLM review again
-    └─ enough evidence, or search budget exhausted
-                               ↓
-                   system creates an outline
-                               ↓
-                   LLM writes a cited summary
-                               ↓
-                   WAITING_EVENT: human decision
-                       ├─ approve → save → publish → SUCCEEDED
-                       └─ reject  → FAILED
-```
+## Run locally
 
-The paper reviewer is an LLM, not a person. It uses the retrieved paper text to
-decide whether the evidence is useful enough to summarize. It may request a
-follow-up search only for a specific missing point. Follow-up search is bounded
-by `min(REVIEW_SEARCH_MAX_ROUNDS, max_loop_iterations - 1)`, three queries per
-round, the arXiv result cap, `MAX_STEPS`, and the job deadline.
-
-The only human step is approval after the draft summary has been generated. An
-empty search, or a search that reaches its limits, still produces a summary that
-explicitly states the evidence limitations. Reports distinguish abstract-only
-evidence from extracted PDF text. Citations are checked against retrieved paper
-IDs, and reference links come from retrieval. Approval/rejection and the test
-publication service complete the lifecycle required by
-[the assignment](task-long-running-agents-en.md).
-
-## Setup
-
-Requires Python 3.11+ and the Temporal CLI.
-Dependencies are pinned in requirements.txt. The measured environment is documented
-in [report/REPORT.md](report/REPORT.md).
+Use macOS or Linux with Make, Python 3.13 (tested with 3.13.5) and
+[Temporal CLI](https://docs.temporal.io/cli/setup-cli) on your PATH.
+On macOS, `brew install temporal` installs the CLI. The simulator needs
+no API key or Node installation.
 
 ```sh
+python3 --version
+temporal --version
 make setup
-make server
-# In two additional terminals:
-make worker
-make api
+make dev
 ```
 
-For real retrieval and generation, copy .env.example to .env and set
-LLM_API_KEY, LLM_PROVIDER=deepseek and SEARCH_PROVIDER=arxiv. The model is
-deepseek-chat. The .env file takes precedence over ordinary shell configuration.
-It is ignored by Git; never publish keys. To run an offline simulator, set
-HARNESS_FORCE_MOCK=1 for both worker and API. Experiments set this automatically.
+Open [Fieldnotes](http://127.0.0.1:8000) in a browser. In VS Code you can
+also paste the same URL into **Simple Browser: Show**. Use **Use example
+question** → **Start review**. When the draft appears, read it and choose
+**Approve & publish**. Download the Markdown file. Start a second review
+to try **Reject draft** or **Cancel job**. The counters above the list show
+when approval releases a slot. The URL fragment keeps the job selected on reload.
 
-The server listens at localhost:7233; the HTTP API is localhost:8000.
-For local `make server` runs, Temporal persists workflow history in
-`./data/temporal-dev.db`. The database is ignored by Git; remove it while
-Temporal is stopped to start with an empty local history.
-The scheduler ID is `scheduler-literature`. Set `SCHEDULER_WORKFLOW_ID` only if
-an isolated scheduler is needed for an experiment. Scheduler limits and job
-configuration are captured in durable input.
+| Local service | Where to look |
+| --- | --- |
+| Dashboard | [127.0.0.1:8000](http://127.0.0.1:8000/) |
+| API explorer | [Swagger UI](http://127.0.0.1:8000/docs) |
+| Workflow histories | [Temporal UI](http://127.0.0.1:8233/) |
+| Temporal gRPC | `127.0.0.1:7233` |
 
-## Docker (single host)
+Ctrl+C stops all three services. Restart `make dev` to reopen the same
+workspace in `data/dev/`. The launcher forces mock adapters even with a
+configured `.env`. For busy ports, use
+`.venv/bin/python -m src.dev --port 8010 --temporal-port 7240`. The Temporal
+UI uses the chosen Temporal port plus 1000.
 
-The image is pinned to Python 3.13.5 and installs requirements.txt; the Temporal
-server image is pinned to 1.32.2. One command starts the Temporal dev server, the
-HTTP API and the worker:
+### Try it from a terminal
+
+Stop `make dev` first. Each command runs one simulated review, checks its
+final state and shuts down the stack. The demo has its own files in `data/demo/`.
 
 ```sh
-make docker-up      # docker compose up -d --build (plain docker run if Compose is absent)
-curl -X POST http://127.0.0.1:8000/jobs \
-  -H 'Content-Type: application/json' \
-  -d '{"tenant_id":"alice","idempotency_key":"docker-1","request":"Evaluation methods for retrieval augmented generation"}'
-make docker-logs    # follow api + worker + temporal logs
-make docker-down    # stop, keeping persisted state
+make demo
+make demo DECISION=reject
+make demo DECISION=cancel
 ```
-
-If the Docker daemon cannot reach Docker Hub, build from a mirror by overriding the
-base images: `PYTHON_IMAGE=<mirror>/library/python:3.13.5-slim-bookworm \
-TEMPORAL_IMAGE=<mirror>/temporalio/temporal:1.32.2 make docker-up`.
-
-Ports: API 8000, Temporal gRPC 7233, Temporal UI http://localhost:8233. The API
-and worker share the `harness-data` volume (SQLite registry, publication keys,
-delivery outbox and report files), so container restarts preserve state; Temporal
-history — the authoritative workflow state — lives in the `temporal-data` volume.
-
-The default stack uses deterministic mock adapters (`HARNESS_FORCE_MOCK=1`,
-`SEARCH_PROVIDER=mock`). For a real-model run, export `HARNESS_FORCE_MOCK=0`,
-`LLM_PROVIDER=deepseek`, `LLM_API_KEY=…` and `SEARCH_PROVIDER=arxiv` before
-`make docker-up`. Variables are read from the shell or `.env` and are never baked
-into the image; `.env` is excluded from the build context.
-
-Experiments and the integration suite run in a one-off container that starts its
-own API and worker and writes artifacts to ./data and ./report:
-
-```sh
-make docker-integration
-make docker-exp-failures
-make docker-exp-events
-make docker-exp-load
-make docker-exp-validate
-make docker-report-gen
-```
-
-Changing `MAX_CONCURRENCY`, `MAX_PER_USER` or `QUEUE_LIMIT` in compose only takes
-effect for a newly created scheduler: the scheduler captures its limits as durable
-workflow input. Run `make docker-reset` (deletes both volumes) or terminate the
-`scheduler-literature` workflow afterwards.
-
-## API
-
-Create a job:
-
-```sh
-curl -X POST http://127.0.0.1:8000/jobs \
-  -H 'Content-Type: application/json' \
-  -d '{"tenant_id":"alice","idempotency_key":"review-1","request":"Evaluation methods for retrieval augmented generation","max_loop_iterations":3}'
-```
-
-The response contains job_id. Poll GET /jobs/{job_id}; once WAITING_EVENT is
-returned, use its pending_approval_id:
-
-```json
-{"event_id":"approve-1","event_type":"approval","payload":{"approval_id":"<pending_approval_id>","decision":"approve"}}
-```
-
-POST this JSON to /jobs/{job_id}/events. Use decision=reject to reject.
-POST /jobs/{job_id}/cancel requests cancellation. GET /jobs lists persisted
-metadata; GET /load returns scheduler counters. A successful job's report_path
-locates the Markdown report on the shared filesystem.
-
-Each event has event_id, job_id (from the route), event_type, payload and a
-server-assigned received_iso. Supported types: approval, cancel, test_event.
-Request text is limited to 4000 characters.
-An omitted request uses the demo topic “Retrieval augmented generation for question
-answering.” Jobs have creation time, tenant_id, deadline, class and explicit limits.
-
-Defaults: 600-second deadline, priority 0, short class, max_loop_iterations=3.
-Nonzero priorities are rejected with 422. Malformed inputs also return 422.
-Idempotent job creation returns the same logical job; reusing a key with a different
-payload returns 409. New accepted jobs return 202; overload returns 429.
-Unavailable admission returns 503 so the client can retry with the same key.
 
 ## Architecture and guarantees
 
-- **Temporal Workflows:** ResearchJobWorkflow persists phases, results, review
-  decisions, approval correlation and deadline. SchedulerWorkflow owns queues,
-  admission, global and per-tenant capacity. Completed Activities recorded in
-  history are not rerun after worker restart.
-- **Activities:** src/activities.py runs LLM/tool calls, writes reports, updates
-  the SQLite projection and registers publication. src/literature.py implements
-  search planning, relevance review and summary generation; src/agent.py provides
-  the arXiv/LLM adapters and test publication service.
-- **SQLite:** src/registry.py stores creation keys, status projection, publication
-  keys and an event delivery log/outbox. Temporal history is authoritative for
-  workflow progress; SQLite and report files must remain accessible to the worker
-  and API. Local defaults are under data/.
-- **Retries:** at most three Activity attempts, exponential delays of 1, 2, …
-  seconds capped at 10 seconds, and a 60-second start-to-close/heartbeat timeout.
-  Transport failures, 408/429 and 5xx are transient; other HTTP 4xx are permanent.
-  Real-model experiments allow 180 seconds per Activity.
-- **Side effects:** publication uses a unique job-based publication_id and atomic
-  insertion. A lost acknowledgment can cause another physical call but not a
-  second logical publication. LLM calls may repeat and incur additional cost.
-  Exactly-once claims apply only to the deduplicated logical publication.
-- **Outbox:** registration and delivery-attempt logging are one SQLite transaction.
-  Pending external events are retried by a background relay with bounded backoff.
-  Physical signal delivery is at-least-once. Conflicting event envelopes receive
-  409; identical confirmed redeliveries are deduplicated. Workflow handlers also
-  deduplicate in-flight redeliveries.
-- **History bounds:** scheduler and job continue-as-new preserve active state,
-  completed results and event correlation. MAX_EVENTS_PER_JOB bounds retained event
-  state. SQLite retains durable event identities across workflow rollovers.
-- **Observability:** correlated logs include job, step, attempt and event;
-  state/event logs and measurement JSON/CSV provide audit and experiment evidence.
+Temporal handles long waits, durable timers, retry backoff and replay on
+a replacement worker. Workflow code uses Temporal time and recorded inputs.
+Activities handle nondeterministic operations such as model calls, search,
+filesystem access and SQLite writes.
 
-A failure between workflow state changes and scheduling the next Activity is
-recovered from Temporal history. A failure between SQLite event registration and
-signaling is recovered by the outbox relay. A creation interrupted between the
-registry insert and scheduler submission is recovered by an idempotent client retry.
-
-## States, deadlines and cancellation
-
-States are QUEUED, RUNNING, WAITING_EVENT, SUCCEEDED, FAILED, CANCELLED and
-TIMED_OUT. Admission rejection is represented separately as REJECTED.
-Rejection of a draft leads to FAILED. Terminal outcomes are immutable.
-
-The first valid approval decision is fixed. A mismatched approval_id or premature
-approval is ignored/rejected; a late event cannot change a terminal outcome.
-The registry provides durable deduplication for repeated event IDs. A premature
-approval (submitted before the job was awaiting approval) is stamped at submission
-from the workflow's authoritative state and rejected by the workflow even if an
-outbox relay delivers it later — it can never become a valid approval after a
-crash/recovery.
-
-At execution boundaries cancellation takes precedence over deadline expiry.
-Deadlines include queue time and approval waiting; queued expiry uses a durable
-scheduler timer. An in-flight Activity need not be immediately interrupted;
-its result is followed by a boundary check before launching new work.
-Publication is the point of no return: once its Activity starts, an eventual
-successful commit leads to SUCCEEDED even if cancellation/deadline arrives during
-that Activity. Truly concurrent events follow
-Temporal history ordering and the next boundary; a particular winner is not
-promised, but exactly one terminal outcome is.
-
-## Resource control and fairness
-
-Default limits: MAX_CONCURRENCY=4, MAX_PER_USER=2, QUEUE_LIMIT=40, MAX_STEPS=40.
-Admission counts all nonterminal jobs, including those waiting for approval.
-Waiting releases execution capacity; approval must reacquire a slot.
-
-FIFO selects the oldest eligible job globally. Fair scheduling round-robins across
-tenants, oldest first within a tenant, over both new and resumed jobs. Both policies
-respect the same capacity limits. All jobs have priority 0.
-
-Scheduling is nonpreemptive at execution-segment boundaries: a long job can occupy
-a slot until approval waiting or completion. Short jobs can therefore wait behind
-long ones. Admission rejection bounds accepted work under overload; fair scheduling
-does not guarantee admission or a fixed waiting-time bound under arbitrary load.
-
-LLM output is capped at 4096 tokens per call. Default arXiv retrieval returns up to
-five papers per search; PDF extraction reads up to 30 pages and 20,000 characters
-per paper. Follow-up rounds and retry counts bound total work.
-
-## Reproduction and evidence
-
-```sh
-make test-unit
-make integration-suite    # starts isolated mock API/worker; requires Temporal
-make lint
-make report               # all simulated experiments, report generation, validation
-make exp-real-llm         # separate real arXiv/DeepSeek run; requires API key
-make report-gen
-make exp-validate
+```mermaid
+flowchart LR
+    UI[Dashboard or client] --> API[FastAPI]
+    API -->|register and query| DB[(SQLite)]
+    API -->|submit| S[SchedulerWorkflow]
+    S -->|start or grant slot| J[ResearchJobWorkflow]
+    API -->|approval or cancel| J
+    J -->|waiting, resumed, done| S
+    J --> A[Worker Activities]
+    A --> T[Search and LLM]
+    A --> F[Markdown files]
+    A -->|status and publication| DB
 ```
 
-Run experiment targets sequentially: they share the local test API port.
-Individual targets: exp-failures, exp-events, exp-load, exp-reject, exp-contention,
-exp-sustained and exp-sustained-fairness. The load comparison uses three seeds,
-three tenants, two classes, and steady/burst/recovery phases with identical
-workloads for FIFO and fair. Additional experiments isolate overload rejection
-and sustained contention.
+| Concern | Durable owner and implementation |
+| --- | --- |
+| Progress | Temporal history stores commands, timers, Signals and completed Activity results. [Workflows](src/workflows.py) carry the phase, intermediate outputs, deadline, decision, event history and limits across continue-as-new. |
+| HTTP registration | [JobRegistry](src/registry.py) uses a local SQLite database in WAL mode. A unique key maps each creation request to a stable job ID. |
+| Delivery | [FastAPI](src/api_server.py) commits the envelope and a pending delivery together before signaling. A background relay retries pending deliveries after startup and on a 1–5 s backoff. Signal delivery is at least once. |
+| Side effects | [ReportStore](src/agent.py) replaces a job-specific file atomically. The publication receiver commits one row per job-derived publication ID and returns it on replay. The guarantee covers that single logical registration. |
+| Observability | `structured.log` contains JSON lines for transitions, events and attempts. `correlated.log` records physical step starts before fault injection. Join on `job_id`, then inspect `step`, `attempt` and `event_id`. |
 
-[report/REPORT.md](report/REPORT.md) contains environment, measurements and analysis.
-Raw JSON/CSV and the complete real-model example are in
-[report/measurements/literature_summary](report/measurements/literature_summary).
-Simulated and real-model results are reported separately. Tables are generated
-from raw files; the validator checks required results and report consistency.
+### Workflow
 
-## Limitations
+1. Plan queries from the request and retrieve papers. The live tool reads
+   arXiv abstracts and bounded PDF text when available.
+2. Review evidence. The model can ask for narrower searches or move on.
+   A depleted budget produces a limited-evidence review. The workflow retains
+   queries, papers, per-paper notes and the reason for the decision.
+3. Build an outline and draft. A live summary must cite retrieved IDs. The
+   full draft is available for human review.
+4. Save the approved text and publish it locally. A rejected draft ends in
+   `FAILED` with an explicit reason.
 
-This is a local experimental harness, not a multi-host deployment. SQLite and
-report files are shared local storage; machine/storage loss is outside the worker
-restart guarantee. The arXiv search is bounded and cannot establish exhaustive
-coverage. Missing PDFs degrade to abstracts. Model-produced factual summaries
-still require human review even when citations reference valid retrieved IDs.
+### States, deadlines and cancellation
+
+`QUEUED → RUNNING → WAITING_EVENT → RUNNING → SUCCEEDED` is the normal path.
+`FAILED`, `CANCELLED`, `TIMED_OUT` and `SUCCEEDED` are immutable terminal
+outcomes. `REJECTED` is a final admission decision before execution.
+
+- The absolute deadline starts at creation and includes queueing, approval
+  and waiting to reacquire a slot. Timers survive worker downtime.
+- The scheduler can cancel queued work. For a running job the worker checks
+  cancellation, then deadline, at safe boundaries. An in-flight operation
+  and its retry policy can finish first. A late draft cannot launch another
+  step after cancellation. A saved file may remain if publication never starts.
+- Temporal history orders concurrent signals and completions. The first valid
+  decision fixes the approval. Cancellation can still stop the job before
+  publication. Once publication starts, success wins over a later cancellation
+  or deadline. There is no automatic compensation for a committed publication.
+
+### Resource control and fairness
+
+The scheduler reserves capacity for one sequential execution segment per
+job. Approval releases both global and tenant slots. After approval a
+continuation competes for a slot alongside new jobs. `/load` counts it as
+queued while the job itself has left the approval state.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `POLICY` | `fair` | Round robin across eligible tenants, oldest first within each. `fifo` selects the oldest eligible job globally. |
+| `MAX_CONCURRENCY` / `MAX_PER_USER` | 4 / 2 | Concurrent execution segments globally and per tenant |
+| `QUEUE_LIMIT` | 40 | All admitted unfinished jobs including approval waits |
+| `DEFAULT_DEADLINE_SECONDS` | 600 | End-to-end time budget |
+| `MAX_STEPS` / `MAX_EVENTS_PER_JOB` | 40 / 1000 | Step budget and event threshold for history rollover |
+| `REVIEW_SEARCH_MAX_ROUNDS` / `REVIEW_SEARCH_MAX_QUERIES` | 2 / 3 | Follow-up search rounds and queries per round |
+| `ACTIVITY_MAX_ATTEMPTS` / `ACTIVITY_START_TO_CLOSE` | 3 / 60 s | Physical attempts including the first, and timeout per attempt |
+| `ACTIVITY_INITIAL_INTERVAL` / `ACTIVITY_MAX_INTERVAL` | 1 s / 10 s | Retry delay doubles after each failure up to the cap |
+| `DELAY_SHORT_MAX` / `DELAY_LONG_MAX` | 0.4 / 3 s | Simulated delay per timed step |
+
+There is one priority, `0`. A long segment can delay a short job. Round
+robin limits displacement when a tenant is eligible. It cannot provide a
+fixed waiting-time bound under overload. Jobs beyond capacity receive HTTP 429.
+
+Transport errors, HTTP 408, 429 and 5xx are retryable. Other 4xx responses
+are permanent. Activity heartbeats share the attempt timeout. A lost
+response can repeat a physical request, including a billable model call.
+Live defaults limit each search to five results, each PDF to 16 MiB, 30
+pages and 20,000 extracted characters, and each completion to 4,096 tokens.
+
+## API
+
+Requests and responses use JSON except the Markdown download. [Input
+contracts](src/schemas.py) and [the Python client](src/api_client.py)
+are the quickest references when extending the app.
+
+| Method and path | Behavior |
+| --- | --- |
+| `POST /jobs` | Create a review. Supply a unique `idempotency_key` for safe retries. |
+| `GET /jobs` | List the local status projections, with the original request. |
+| `GET /jobs/{job_id}` | Inspect live progress, deadline and `pending_approval_id`. The registry supplies a fallback during an outage. |
+| `GET /jobs/{job_id}/report` | Read the exact draft or published Markdown as plain text. HTTP 409 means unavailable. |
+| `POST /jobs/{job_id}/events` | Submit a correlated approval, cancellation or diagnostic event. |
+| `POST /jobs/{job_id}/cancel` | Convenience cancellation with a generated event ID. |
+| `GET /load` | Read scheduler counters, tenant usage, capacity and adapter names. |
+
+With `make dev` running, submit a job from a second shell.
+
+```sh
+curl -sS http://127.0.0.1:8000/jobs -H 'Content-Type: application/json' \
+  -d '{"tenant_id":"alice","idempotency_key":"example-1","request":"How is RAG evaluated?","job_class":"short","deadline_seconds":600}'
+```
+
+A new admission returns 202. The same key and payload return 200 with the
+original ID, even after completion. A changed payload returns 409. On 503,
+retry with the same key. A rejected submission keeps its ID. Use a fresh
+key to try again after capacity becomes available. Pick `short` or `long`,
+set `max_loop_iterations` to 1–20 (default 3), and specify either relative
+seconds or a timezone-aware ISO 8601 `deadline_iso`. Invalid inputs return 422.
+
+An event consists of the `job_id` in the URL and these three body fields.
+Read the approval ID from a waiting job before sending this example.
+
+```json
+{
+  "event_id": "decision-1",
+  "event_type": "approval",
+  "payload": {"approval_id": "<pending_approval_id>", "decision": "approve"}
+}
+```
+
+- A decision can be `approve` or `reject`. A `cancel` event takes `{}`.
+  A `test_event` records a diagnostic payload without changing the state.
+  Payloads are limited to 8,192 serialized characters.
+- Event IDs are globally unique. Reuse an ID only for the identical job,
+  type and payload. The same envelope is deduplicated. A conflict returns
+  409. On 503 the outbox may still deliver the event, so retry its original ID.
+- An early approval is ineligible even if replayed during a later wait.
+  A queued approval returns 409. Wrong correlations and late or terminal
+  deliveries have explicit outcomes. Poll the job for the resulting state.
+
+## Test and reproduce
+
+```sh
+make check          # Ruff, offline tests and validation of the committed evidence
+make server         # Keep this terminal running for integration and experiments
+```
+
+In a second terminal, with the API port free, choose the checks you need.
+
+```sh
+make integration-suite
+make exp-failures
+make exp-events
+make exp-load
+make exp-reject
+make exp-contention
+make exp-sustained
+make exp-sustained-fairness
+make report-gen exp-validate
+```
+
+`make test` combines offline and integration tests. `make report` reruns all
+seven simulated experiment targets, regenerates the tables and chart, and
+validates them. Allow tens of minutes on a laptop. Simulations replace the
+tracked measurements. Review the diff and the interpretation after a new run.
+`make report-gen` only rebuilds the presentation. `make exp-validate` checks
+individual CSV rows, limits, outcomes, distributions and generated content.
+
+Each integration or experiment runner starts its own API and worker with
+a unique task queue, scheduler and registry. A different API port can be
+selected with `HARNESS_API_PORT=9000 make integration-suite`. Override
+`TEMPORAL_HOST` for a separate server. Run experiments sequentially.
+A plain `pytest` skips the live suite to protect the open workspace.
+
+The optional dashboard test needs Node.js 22+ and a running `make dev`.
+It uses jsdom against the real HTTP service and refuses live providers.
+It submits three reviews and checks a lost HTTP response, approval,
+rejection, cancellation, filtering and the published text. The test jobs
+stay in this workspace.
+
+```sh
+npm ci --prefix tests --ignore-scripts
+make test-dashboard
+```
+
+## Live adapters
+
+Use a private `.env` based on [the template](.env.example). Exported shell
+variables take precedence. Leave credentials out of Git. A live run sends
+queries to arXiv and evidence to the configured model endpoint and can
+incur charges.
+
+For a single authenticated demonstration, run `make server`, set
+`LLM_API_KEY` and run `make exp-real-llm` in another terminal. It uses
+DeepSeek and arXiv on a separate API port (8001), approves the draft
+automatically and replaces the example on success. Set `LITERATURE_REQUEST`
+to change the question. Run `make exp-real-pair` for both preset questions
+on RAG evaluation and cold-start recommendation. This target replaces both
+live records and Markdown files. Each job uses up to two searches with
+three papers per search and two attempts per step. Then run
+`make report-gen exp-validate`.
+
+If a trusted organization-specific CA lacks an Authority Key Identifier,
+Python 3.13 may reject the certificate profile. Prefer updating the CA.
+For compatible legacy chains, `HARNESS_LEGACY_CA=1 make exp-real-pair`
+uses the earlier certificate profile rules for outbound requests. The
+configured trust store and hostname checks remain in use. The setting is
+off by default.
+
+For interactive live reviews set `HARNESS_FORCE_MOCK=0`,
+`LLM_PROVIDER=deepseek` and `SEARCH_PROVIDER=arxiv` in `.env`.
+Start `make server`, `make worker` and `make api` in separate terminals.
+This split stack uses `data/`. Budget time for retrieval and model calls,
+for example `ACTIVITY_START_TO_CLOSE=180`. The scheduler captures limits
+when created. Use a new `SCHEDULER_WORKFLOW_ID` and `TEMPORAL_TASK_QUEUE`
+for an independent configuration after draining previous work.
+
+## Docker on another machine
+
+Use a Linux container engine and recent Docker Compose v2. The image
+contains the Python app, dashboard, tests and experiment runners. Compose
+starts Temporal with file-backed history and shares the application volume
+between the API and worker. Published ports are bound to loopback.
+
+```sh
+make docker-config
+HARNESS_FORCE_MOCK=1 make docker-up
+make docker-ps
+make docker-test
+make docker-integration
+make docker-exp-validate
+make docker-down
+```
+
+Visit the same local dashboard after `docker-up`. `make docker-logs` follows
+the services. `make docker-report` reruns simulations with a bind mount
+for `report/` and scratch files in `data/docker/`. `make docker-down`
+retains both named volumes. **`make docker-reset` deletes both volumes.**
+
+[The launcher](scripts/docker_stack.sh) also supports plain Docker when
+Compose is absent. Skip `docker-config` in that case and export settings
+in the shell. Only the worker receives `LLM_API_KEY`. The Temporal image
+uses the [CLI image tags](https://hub.docker.com/r/temporalio/temporal/tags)
+and the [image's home directory](https://raw.githubusercontent.com/temporalio/cli/main/Dockerfile)
+for its database.
+
+## Developer notes
+
+- Change orchestration in [workflows.py](src/workflows.py), side effects
+  in [activities.py](src/activities.py), and the evidence decisions in
+  [literature.py](src/literature.py). Run `make format` and `make check`.
+- [Static UI files](src/static/) are served directly by FastAPI. Refresh
+  the page after editing them. There is no frontend build step.
+- If a service fails to start, check port conflicts and the workspace's
+  `temporal.log`, `api.log` and `worker.log`. Keep the matching Temporal
+  database, registry and reports together. `make clean` only removes caches.
+- This is a single-host teaching system. The tenant field controls scheduling.
+  It provides no authentication or access control. Use a trusted local machine.
+  High availability, migration of arbitrary old workflow histories and
+  deployment to an untrusted network are outside the demonstrated guarantees.

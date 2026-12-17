@@ -1,0 +1,110 @@
+{
+  "scenario": "literature_summary",
+  "request": "Which approaches address cold start in recommender systems?",
+  "created_iso": "2026-12-17T21:04:59.621301+00:00",
+  "provider": "deepseek",
+  "model": "deepseek-chat",
+  "state": "SUCCEEDED",
+  "publication": "job-32d9b52ea2864a55963cce6c99b700e0",
+  "publications": 1,
+  "search": {
+    "provider": "arxiv",
+    "review_rounds": 0,
+    "papers_reviewed": 3,
+    "verdict": "ready",
+    "reason": "The three supplied papers directly address cold start from complementary angles: preference generation for sparse rating matrices, continuous cold start in e-commerce, and determining how many explicit ratings are needed to stabilize a new user's profile. The evidence is sufficient to answer the original question without further retrieval.",
+    "assessments": [
+      {
+        "authors": "Yuanbo Xu, Yongjian Yang, En Wang",
+        "id": "2204.12651v1",
+        "retrieval_warning": "",
+        "source_url": "https://arxiv.org/pdf/2204.12651v1",
+        "text_source": "arxiv_pdf",
+        "title": "Generating Self-Serendipity Preference in Recommender Systems for Addressing Cold Start Problems"
+      },
+      {
+        "authors": "Lucas Bernardi, Jaap Kamps, Julia Kiseleva, Melanie JI M\u00fcller",
+        "id": "1508.01177v1",
+        "retrieval_warning": "",
+        "source_url": "https://arxiv.org/pdf/1508.01177v1",
+        "text_source": "arxiv_pdf",
+        "title": "The Continuous Cold Start Problem in e-Commerce Recommender Systems"
+      },
+      {
+        "authors": "Juraj Visnovsky, Ondrej Kassak, Michal Kompan, Maria Bielikova",
+        "id": "2106.00102v1",
+        "retrieval_warning": "",
+        "source_url": "https://arxiv.org/pdf/2106.00102v1",
+        "text_source": "arxiv_pdf",
+        "title": "The Cold-start Problem: Minimal Users' Activity Estimation"
+      }
+    ],
+    "notes": [
+      {
+        "id": "2204.12651v1",
+        "relevant": true,
+        "summary": "Proposes GS2-RS, a serendipity-oriented preprocessing framework for rating-only recommender systems. It extracts interest and satisfaction preferences, uses conditional GANs to generate virtual preference vectors, fuses them into self-serendipity preferences, and injects zeros for impossible items to reduce matrix sparsity. The authors claim this addresses cold start and filter bubbles without auxiliary information and reports improved serendipity with stable accuracy on benchmark datasets. EVidentiary limits: the supplied text is largely the paper's abstract and method description; numerical results, baselines, and full experimental details are not available, so the performance claims cannot be independently checked from this excerpt alone."
+      },
+      {
+        "id": "1508.01177v1",
+        "relevant": true,
+        "summary": "Identifies the Continuous Cold Start (CoCoS) problem, where cold start recurs for known users or items because users visit rarely, interests change, personas differ, or identity matching fails; items can similarly be new, volatile, target different audiences, or be misidentified. It reviews classical approaches such as baselines for cold users, hybrid collaborative-content systems, eliciting ratings, and social-network information, and notes their limitations for CoCoS. Promising directions discussed include online intent prediction, social recommendations, content-based recommendation from little signal, and especially context-aware recommendation (location, time, weather, device, etc.), while acknowledging that context-aware methods do not solve item-side cold start or an unseen cold context. This is a conceptual/position paper with examples from Booking.com; no quantitative evaluation of proposed remedies is reported in the supplied text."
+      },
+      {
+        "id": "2106.00102v1",
+        "relevant": true,
+        "summary": "Estimates the minimum number of explicit ratings a new user needs before clustering can reliably place them in a stable preference cluster. Using K-means and monitoring cluster quality and assignment success on MovieLens and Jester, the study finds assignment success grows exponentially for early ratings and then transitions to linear growth (around 21 ratings for MovieLens users beyond the minimum, and around 68 for Jester), suggesting a point after which additional initial ratings add less value. Cluster quality improves logarithmically and approaches reference quality, with regression curves intersecting near 50 ratings on MovieLens. Proposed as a way to determine when cold start can be considered resolved and to support weighted hybrid recommendation, e.g., for TV. Limitations from the supplied text include experiments on random subsets of 100 users due to computational cost and reliance on explicit ratings; full conclusions are truncated."
+      }
+    ],
+    "search_budget_exhausted": false
+  },
+  "llm": {
+    "calls": 3,
+    "prompt_tokens": 32737,
+    "completion_tokens": 1588,
+    "total_tokens": 34325,
+    "latency_seconds": 13.937,
+    "per_call": [
+      {
+        "provider": "deepseek",
+        "base_url": "https://api.deepseek.com",
+        "model": "deepseek-chat",
+        "authenticated": true,
+        "prompt_tokens": 78,
+        "completion_tokens": 12,
+        "latency": 0.86
+      },
+      {
+        "provider": "deepseek",
+        "base_url": "https://api.deepseek.com",
+        "model": "deepseek-chat",
+        "authenticated": true,
+        "prompt_tokens": 15987,
+        "completion_tokens": 645,
+        "latency": 5.841
+      },
+      {
+        "provider": "deepseek",
+        "base_url": "https://api.deepseek.com",
+        "model": "deepseek-chat",
+        "authenticated": true,
+        "prompt_tokens": 16672,
+        "completion_tokens": 931,
+        "latency": 7.236
+      }
+    ]
+  },
+  "evidence": {
+    "authenticated_request": true,
+    "real_output_confirmed": true,
+    "mock_difference": true,
+    "mock_signature": "# Related work (simulated)",
+    "approved_sha256": "44fde7b991a5917fd2f561097fe71424dfb65f68c235f64e936b4fbc5c4f7687"
+  },
+  "elapsed_seconds": 21.19,
+  "approval_to_terminal_seconds": 0.59,
+  "report_preview": "## Scope and search limitations\n\nThe supplied material contains three relevant papers on cold start in recommender systems. The search budget was not flagged as exhausted. The papers address complementary perspectives\u2014algorithmic mitigation, a recurring industrial problem, and estimation of how much",
+  "cost": null,
+  "cost_reason": "No billed amount was returned. Token counts are recorded per response.",
+  "report_path": "example_summary_recommendation.md"
+}

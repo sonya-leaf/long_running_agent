@@ -1,18 +1,15 @@
 import json
-import shutil
-import sys
 import time
 import uuid
+from datetime import datetime
 from pathlib import Path
 
+from src import metrics as met
+from src import runner
+from src.api_client import HarnessClient
+from src.registry import JobRegistry, count_publications
+
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
-
-from src import metrics as met  # noqa: E402
-from src import runner  # noqa: E402
-from src.api_client import HarnessClient  # noqa: E402
-from src.registry import count_publications  # noqa: E402
-
 DATA = ROOT / "data" / "failures"
 
 # Module-global API handle for scenarios that use a different scheduler.
@@ -45,7 +42,9 @@ def _first_correlate_after(job_id: str, t0: float) -> float | None:
     return None
 
 
-def _wait_first_activity_after(job_id: str, t0: float, timeout: float = 90) -> str | None:
+def _wait_first_activity_after(
+    job_id: str, t0: float, timeout: float = 90
+) -> str | None:
     """Wait until the RESTORED worker picks up its first Activity for `job_id`
     strictly after t0 (the worker-ready instant) and return that step's name. This
     is the auto-resume proof for the restart-between-steps scenario — the workflow
@@ -91,17 +90,29 @@ def _restart_api(env: dict) -> None:
     if api:
         api.stop()
     runner.terminate_scheduler(RUN_SCHEDULER)
-    api = runner.start_api(env=env, port=8000)
+    api = runner.start_api(env=env)
 
 
 def _wait_state(c, jid, wanted, timeout=120):
     dl = time.time() + timeout
     while time.time() < dl:
         s = c.get_job(jid)["body"]
-        if s["state"] in wanted:
+        if s["state"] in wanted and s.get("run_id"):
             return s
         time.sleep(0.4)
-    return c.get_job(jid)["body"]
+    raise TimeoutError(f"{jid} did not reach {wanted}")
+
+
+def _wait_projection(job_id: str) -> None:
+    registry = JobRegistry(DATA / "registry.db")
+    try:
+        until = time.monotonic() + 10
+        while not registry.get(job_id)["completed_iso"]:
+            if time.monotonic() >= until:
+                raise TimeoutError(f"{job_id}: terminal status was not persisted")
+            time.sleep(0.05)
+    finally:
+        registry.close()
 
 
 def _pub_count(job_id: str) -> int:
@@ -143,33 +154,48 @@ def _wait_paused(job_id: str, stable: float = 1.5, timeout: float = 60) -> dict:
     raise TimeoutError(f"job {job_id} did not pause after plan_search")
 
 
-def _recovery_block(job_id: str, t_kill: float, t_ready: float, t_waiting: float | None,
-                    t_terminal: float | None) -> dict:
+def _recovery_block(
+    job_id: str,
+    t_kill: float,
+    t_ready: float,
+    t_waiting: float | None,
+    t_terminal: float | None,
+) -> dict:
     """Measure recovery from restored-worker readiness, not from the kill instant."""
+    if not t_ready:
+        raise RuntimeError("Missing worker readiness timestamp")
     first = _first_correlate_after(job_id, t_ready)
     return {
         "kill_to_ready_s": round(t_ready - t_kill, 2) if t_ready else None,
-        "ready_to_first_activity_s": round(first - t_ready, 2) if (first and t_ready) else None,
-        "ready_to_waiting_s": round(t_waiting - t_ready, 2) if (t_waiting and t_ready) else None,
-        "ready_to_complete_s": round(t_terminal - t_ready, 2) if (t_terminal and t_ready) else None,
+        "ready_to_first_activity_s": round(first - t_ready, 2)
+        if (first and t_ready)
+        else None,
+        "ready_to_waiting_s": round(t_waiting - t_ready, 2)
+        if (t_waiting and t_ready)
+        else None,
+        "ready_to_complete_s": round(t_terminal - t_ready, 2)
+        if (t_terminal and t_ready)
+        else None,
         "complete_s_from_kill": round(t_terminal - t_kill, 2) if t_terminal else None,
     }
 
 
 def main():
-    global RUN_SCHEDULER, RUN_TASK_QUEUE
-    runner.kill_leftovers()
+    global DATA, RUN_SCHEDULER, RUN_TASK_QUEUE
     # Run-unique scheduler + task queue so a leftover overloaded scheduler from a
     # prior run can never reject jobs here (admission isolation).
     RUN_SCHEDULER = f"scheduler-failures-{uuid.uuid4().hex[:10]}"
     RUN_TASK_QUEUE = f"research-agent-failures-{uuid.uuid4().hex[:10]}"
     runner.terminate_scheduler(RUN_SCHEDULER)
-    if DATA.exists():
-        shutil.rmtree(DATA)
+    DATA = ROOT / "data" / RUN_TASK_QUEUE
     DATA.mkdir(parents=True)
     env = {
-        "HARNESS_DATA_DIR": str(DATA), "HARNESS_FORCE_MOCK": "1", "SEARCH_PROVIDER": "mock",
-        "SCHEDULER_WORKFLOW_ID": RUN_SCHEDULER, "TEMPORAL_TASK_QUEUE": RUN_TASK_QUEUE,
+        "ACTIVITY_START_TO_CLOSE": "10",
+        "HARNESS_DATA_DIR": str(DATA),
+        "HARNESS_FORCE_MOCK": "1",
+        "SEARCH_PROVIDER": "mock",
+        "SCHEDULER_WORKFLOW_ID": RUN_SCHEDULER,
+        "TEMPORAL_TASK_QUEUE": RUN_TASK_QUEUE,
     }
     try:
         _run(env)
@@ -187,31 +213,39 @@ def _run(env):
 
     # S0 baseline (no failure): completion time without a failure.
     w = runner.start_worker(env=env)
-    j = c.create_job(tenant_id="u0", idempotency_key="s0",
-                     job_class="short")["body"]["job_id"]
+    j = c.create_job(tenant_id="u0", idempotency_key="s0", job_class="short")["body"][
+        "job_id"
+    ]
     t0 = time.time()
     _wait_state(c, j, {"WAITING_EVENT"})
     aid = c.get_job(j)["body"]["pending_approval_id"]
     c.approve(j, aid)
     fin = c.wait_for_terminal(j, timeout=60)
     results["S0_baseline_no_failure"] = {
-        "state": fin["state"], "completion_seconds": round(time.time() - t0, 2), "publications": _pub_count(j),
+        "state": fin["state"],
+        "completion_seconds": round(time.time() - t0, 2),
+        "publications": _pub_count(j),
     }
+    _wait_projection(j)
     w.stop()
 
     runner.terminate_scheduler(RUN_SCHEDULER)
     w = runner.start_worker(env={**env, "TRANSIENT_STEP": "publish:1"})
-    j = c.create_job(tenant_id="u1", idempotency_key="s1",
-                     job_class="short")["body"]["job_id"]
+    j = c.create_job(tenant_id="u1", idempotency_key="s1", job_class="short")["body"][
+        "job_id"
+    ]
     t1 = time.time()
     _wait_state(c, j, {"WAITING_EVENT"})
     aid = c.get_job(j)["body"]["pending_approval_id"]
     c.approve(j, aid)
     fin = c.wait_for_terminal(j, timeout=60)
     results["S1_transient_retry_success"] = {
-        "state": fin["state"], "completion_seconds": round(time.time() - t1, 2),
-        "publications": _pub_count(j), "attempts": _step_attempts(j),
+        "state": fin["state"],
+        "completion_seconds": round(time.time() - t1, 2),
+        "publications": _pub_count(j),
+        "attempts": _step_attempts(j),
     }
+    _wait_projection(j)
     w.stop()
 
     # S2: transient errors exhaust after the durable max_attempts=2.
@@ -222,37 +256,50 @@ def _run(env):
     # config, never mutable env). Raw results must show exactly 2 attempts.
     _restart_api({**env, "ACTIVITY_MAX_ATTEMPTS": "2"})
     w = runner.start_worker(env={**env, "TRANSIENT_STEP": "search:5"})
-    j = c.create_job(tenant_id="u2", idempotency_key="s2",
-                     job_class="short")["body"]["job_id"]
+    j = c.create_job(tenant_id="u2", idempotency_key="s2", job_class="short")["body"][
+        "job_id"
+    ]
     fin = c.wait_for_terminal(j, timeout=60)
     results["S2_transient_exhausted"] = {
-        "state": fin["state"], "error": fin["error"][:80],
+        "state": fin["state"],
+        "error": fin["error"],
         "search_attempts": len(_step_attempts(j).get("search", [])),
         "search_attempt_numbers": _step_attempts(j).get("search", []),
         "max_attempts_configured": 2,
     }
+    _wait_projection(j)
     w.stop()
     _restart_api(env)  # restore the default durable config for the remaining scenarios
 
     runner.terminate_scheduler(RUN_SCHEDULER)
     w = runner.start_worker(env={**env, "PERMANENT_STEP": "review_papers"})
-    j = c.create_job(tenant_id="u3", idempotency_key="s3",
-                     job_class="short")["body"]["job_id"]
+    j = c.create_job(tenant_id="u3", idempotency_key="s3", job_class="short")["body"][
+        "job_id"
+    ]
     fin = c.wait_for_terminal(j, timeout=60)
-    results["S3_permanent"] = {"state": fin["state"], "error": fin["error"]
-                               [:80], "review_papers_attempts": len(_step_attempts(j).get("review_papers", []))}
+    results["S3_permanent"] = {
+        "state": fin["state"],
+        "error": fin["error"],
+        "review_papers_attempts": len(_step_attempts(j).get("review_papers", [])),
+    }
+    _wait_projection(j)
     w.stop()
 
     runner.terminate_scheduler(RUN_SCHEDULER)
     w = runner.start_worker(env={**env, "SIMULATE_LOST_ACK": "1"})
-    j = c.create_job(tenant_id="u4", idempotency_key="s4",
-                     job_class="short")["body"]["job_id"]
+    j = c.create_job(tenant_id="u4", idempotency_key="s4", job_class="short")["body"][
+        "job_id"
+    ]
     _wait_state(c, j, {"WAITING_EVENT"})
     aid = c.get_job(j)["body"]["pending_approval_id"]
     c.approve(j, aid)
     fin = c.wait_for_terminal(j, timeout=60)
-    results["S4_lost_ack"] = {"state": fin["state"], "publications": _pub_count(
-        j), "publish_attempts": len(_step_attempts(j).get("publish", []))}
+    results["S4_lost_ack"] = {
+        "state": fin["state"],
+        "publications": _pub_count(j),
+        "publish_attempts": len(_step_attempts(j).get("publish", [])),
+    }
+    _wait_projection(j)
     w.stop()
 
     # S5: clean restart BETWEEN steps. The job is idle at WAITING_EVENT (all step
@@ -261,8 +308,9 @@ def _run(env):
     # completes. Recovery timing is split from the restored-worker-ready instant.
     runner.terminate_scheduler(RUN_SCHEDULER)
     w = runner.start_worker(env=env)
-    j = c.create_job(tenant_id="u5", idempotency_key="s5",
-                     job_class="short")["body"]["job_id"]
+    j = c.create_job(tenant_id="u5", idempotency_key="s5", job_class="short")["body"][
+        "job_id"
+    ]
     _wait_state(c, j, {"WAITING_EVENT"}, timeout=60)
     t_kill = time.time()
     w.kill()
@@ -284,15 +332,21 @@ def _run(env):
         "recovery_summary": met.summarize_attempts(attempts),
     }
     results["S5_final"] = {"state": fin["state"], "publications": _pub_count(j)}
+    _wait_projection(j)
     w.stop()
 
     # S6: restart DURING an activity (a long step is mid-call). After restart the
     # interrupted step is retried (attempt >= 2) per the retry policy.
     runner.terminate_scheduler(RUN_SCHEDULER)
     w = runner.start_worker(env=env)
-    j = c.create_job(tenant_id="u6", idempotency_key="s6",
-                     job_class="long")["body"]["job_id"]
-    time.sleep(1.5)  # long steps sleep up to 3s while heartbeating; kill mid-call
+    j = c.create_job(tenant_id="u6", idempotency_key="s6", job_class="long")["body"][
+        "job_id"
+    ]
+    # Synchronize with the first attempt instead of assuming dispatch latency.
+    started_step = _wait_first_activity_after(j, 0, timeout=30)
+    if started_step != "plan_search":
+        raise RuntimeError(f"S6 expected a running planning call, got {started_step}")
+    time.sleep(0.3)  # Inside the simulated three-second model call.
     t_kill = time.time()
     w.kill()
     ready_file = DATA / "ready_s6.marker"
@@ -303,6 +357,8 @@ def _run(env):
     t_waiting = time.time()
     attempts = _step_attempts(j)  # the interrupted step must show attempt >= 2
     results["S6_restart_during_call"] = {
+        "interrupted_step": started_step,
+        "attempt_timeout_s": float(env["ACTIVITY_START_TO_CLOSE"]),
         "recovery": _recovery_block(j, t_kill, t_ready, t_waiting, None),
         "attempts": attempts,
         "recovery_summary": met.summarize_attempts(attempts),
@@ -312,23 +368,29 @@ def _run(env):
         aid = s["pending_approval_id"]
         c.approve(j, aid)
         s = c.wait_for_terminal(j, timeout=60)
-        results["S6_restart_during_call"]["recovery"]["ready_to_complete_s"] = \
-            _recovery_block(j, t_kill, t_ready, t_waiting, time.time())[
-            "ready_to_complete_s"]
+        results["S6_restart_during_call"]["recovery"] = _recovery_block(
+            j, t_kill, t_ready, t_waiting, time.time()
+        )
     results["S6_final"] = {"state": s["state"], "publications": _pub_count(j)}
+    _wait_projection(j)
     w.stop()
 
     # S7: a three-step budget cannot complete the literature pipeline.
     _restart_api({**env, "MAX_STEPS": "3"})
     w = runner.start_worker(env={**env, "COVERAGE_RATE": "1.0"})
-    j = c.create_job(tenant_id="u7", idempotency_key="s7", job_class="short",
-                     max_loop_iterations=20)["body"]["job_id"]
+    j = c.create_job(
+        tenant_id="u7", idempotency_key="s7", job_class="short", max_loop_iterations=20
+    )["body"]["job_id"]
     fin = c.wait_for_terminal(j, timeout=120)
     results["S7_max_steps_exhausted"] = {
-        "state": fin["state"], "error": fin["error"][:60],
-        "max_steps_configured": 3, "max_loop_iterations": 20,
-        "steps_executed": fin.get("steps_executed"), "steps": _step_attempts(j),
+        "state": fin["state"],
+        "error": fin["error"],
+        "max_steps_configured": 3,
+        "max_loop_iterations": 20,
+        "steps_executed": fin.get("steps_executed"),
+        "steps": _step_attempts(j),
     }
+    _wait_projection(j)
     w.stop()
 
     # S8: recovery between steps at a GENUINE workflow boundary, AUTO-RESUMED. The
@@ -347,8 +409,9 @@ def _run(env):
     # scheduler durable config
     _restart_api({**env, "STEP_BOUNDARY_DELAY_SECONDS": "5.0"})
     w = runner.start_worker(env=env)
-    j = c.create_job(tenant_id="u8", idempotency_key="s8",
-                     job_class="short")["body"]["job_id"]
+    j = c.create_job(tenant_id="u8", idempotency_key="s8", job_class="short")["body"][
+        "job_id"
+    ]
     # plan_search done, next not started (workflow idle at the boundary Timer)
     paused = _wait_paused(j, stable=1.5, timeout=60)
     t_kill = time.time()
@@ -384,10 +447,11 @@ def _run(env):
     aid = resumed["pending_approval_id"]
     c.approve(j, aid)
     fin = c.wait_for_terminal(j, timeout=60)
-    results["S8_recovery_between_steps"]["recovery"]["ready_to_complete_s"] = \
-        _recovery_block(j, t_kill, t_ready, t_waiting, time.time())[
-        "ready_to_complete_s"]
+    results["S8_recovery_between_steps"]["recovery"] = _recovery_block(
+        j, t_kill, t_ready, t_waiting, time.time()
+    )
     results["S8_final"] = {"state": fin["state"], "publications": _pub_count(j)}
+    _wait_projection(j)
     w.stop()
     _restart_api(env)  # restore the default durable config for the remaining scenarios
 
@@ -399,8 +463,9 @@ def _run(env):
     # approval — no manual approval is needed.
     _restart_api({**env, "MAX_STEPS": "3"})
     w = runner.start_worker(env={**env, "COVERAGE_RATE": "1.0"})
-    j = c.create_job(tenant_id="u9", idempotency_key="s9", job_class="short",
-                     max_loop_iterations=20)["body"]["job_id"]
+    j = c.create_job(
+        tenant_id="u9", idempotency_key="s9", job_class="short", max_loop_iterations=20
+    )["body"]["job_id"]
     _wait_state(c, j, {"RUNNING"}, timeout=60)  # starts executing (mid-run)
     time.sleep(0.3)  # ensure it is mid-step, not between steps
     w.kill()
@@ -409,12 +474,42 @@ def _run(env):
     # the creation-time (scheduler) cap, not the restarted 4
     cap = "max steps exceeded (3)"
     results["S9_config_snapshot_replay"] = {
-        "state": fin["state"], "error": fin["error"][:60],
-        "creation_cap": 3, "restart_max_steps_env": 4,
+        "state": fin["state"],
+        "error": fin["error"],
+        "creation_cap": 3,
+        "restart_max_steps_env": 4,
         "honored_creation_config": fin["state"] == "FAILED" and cap in fin["error"],
     }
+    _wait_projection(j)
     w.stop()
 
+    # Consistent end-to-end clock for every scenario, including worker downtime.
+    registry = JobRegistry(DATA / "registry.db")
+    for number, name in enumerate(
+        (
+            "baseline_no_failure",
+            "transient_retry_success",
+            "transient_exhausted",
+            "permanent",
+            "lost_ack",
+            "final",
+            "final",
+            "max_steps_exhausted",
+            "final",
+            "config_snapshot_replay",
+        )
+    ):
+        row = registry.get_by_idempotency_key(f"s{number}")
+        result = results[f"S{number}_{name}"]
+        elapsed = datetime.fromisoformat(row["completed_iso"]) - datetime.fromisoformat(
+            row["created_iso"]
+        )
+        result.update(
+            completion_seconds=round(elapsed.total_seconds(), 3),
+            publications=_pub_count(row["job_id"]),
+            attempts=_step_attempts(row["job_id"]),
+        )
+    registry.close()
     print("\n=== PART 1 RESULTS ===")
     print(json.dumps(results, indent=2))
     out = ROOT / "report" / "measurements" / "literature_summary"
