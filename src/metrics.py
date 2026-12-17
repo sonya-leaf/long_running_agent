@@ -156,7 +156,9 @@ def summarize_attempts(step_attempts: dict) -> dict:
     }
 
 
-def event_metrics(events: list[dict], redeliveries: int = 0, terminal_mutations: int = 0) -> dict:
+def event_metrics(
+    events: list[dict], redeliveries: int = 0, terminal_mutations: int = 0
+) -> dict:
     by_outcome = {}
     for e in events:
         o = e.get("outcome") or "unknown"
@@ -164,15 +166,22 @@ def event_metrics(events: list[dict], redeliveries: int = 0, terminal_mutations:
     # Redeliveries and deduplicated events are separate metrics.
     deduplicated_events = by_outcome.get("deduplicated", 0)
     duplicate = deduplicated_events  # a duplicate event = one the workflow deduplicated
-    late = by_outcome.get("late_approval", 0) + \
-        by_outcome.get("ignored_decision_fixed", 0)
-    invalid = by_outcome.get("invalid_state_queued", 0) + \
-        by_outcome.get("not_delivered", 0)
+    late = by_outcome.get("late_approval", 0) + by_outcome.get(
+        "ignored_decision_fixed", 0
+    )
+    invalid = by_outcome.get("invalid_state_queued", 0) + by_outcome.get(
+        "not_delivered", 0
+    )
     # Events after termination are counted but cannot mutate terminal state.
     terminal_events = by_outcome.get("ignored_terminal", 0)
-    delivered = by_outcome.get("delivered", 0) + by_outcome.get("approved", 0) \
-        + by_outcome.get("rejected", 0) + by_outcome.get("cancel_requested", 0) \
-        + by_outcome.get("cancelled", 0) + by_outcome.get("logged", 0)
+    delivered = (
+        by_outcome.get("delivered", 0)
+        + by_outcome.get("approved", 0)
+        + by_outcome.get("rejected", 0)
+        + by_outcome.get("cancel_requested", 0)
+        + by_outcome.get("cancelled", 0)
+        + by_outcome.get("logged", 0)
+    )
     return {
         "total": len(events),
         "by_outcome": by_outcome,

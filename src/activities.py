@@ -46,12 +46,17 @@ class Activities:
         self.search = agent.build_search_tool()
         self.report_store = agent.ReportStore()
         self.publication = agent.PublicationService(
-            store=registry, simulate_lost_ack=simulate_lost_ack)
+            store=registry, simulate_lost_ack=simulate_lost_ack
+        )
         self._fail_counts: dict = {}
 
     async def _sync_gate(self, step: str) -> None:
         # Failure experiments hold an activity here while preserving heartbeats.
-        if self.sync_pause_step == step and self.sync_pause_file and Path(self.sync_pause_file).exists():
+        if (
+            self.sync_pause_step == step
+            and self.sync_pause_file
+            and Path(self.sync_pause_file).exists()
+        ):
             while Path(self.sync_pause_file).exists():
                 activity.heartbeat("sync-gate")
                 await asyncio.sleep(0.2)
@@ -66,7 +71,8 @@ class Activities:
             if count < n:
                 self._fail_counts[step] = count + 1
                 raise agent.TransientError(
-                    f"transient error {count + 1}/{n} injected on step '{step}'")
+                    f"transient error {count + 1}/{n} injected on step '{step}'"
+                )
 
     def _start_correlate(self, step: str, job_id: str) -> None:
         # Log before the sync gate so killed attempts are still counted.
@@ -77,19 +83,41 @@ class Activities:
 
     def _log_step(self, step: str, job_id: str, tenant_id: str = "") -> None:
         metrics.structured_log(
-            kind="activity", step=step, job_id=job_id, tenant_id=tenant_id,
+            kind="activity",
+            step=step,
+            job_id=job_id,
+            tenant_id=tenant_id,
             attempt=activity.info().attempt,
         )
 
-    async def record_status(self, job_id: str, status: str, error: str = "", started_iso: str = "", completed_iso: str = "", run_id: str = "") -> None:
+    async def record_status(
+        self,
+        job_id: str,
+        status: str,
+        error: str = "",
+        started_iso: str = "",
+        completed_iso: str = "",
+        run_id: str = "",
+    ) -> None:
         row = self.registry.get(job_id)
         before = row["status"] if row else None
         tenant = row["tenant_id"] if row else ""
-        self.registry.update_status(
-            job_id, status, error=error, started_iso=started_iso, completed_iso=completed_iso)
+        updated = self.registry.update_status(
+            job_id,
+            status,
+            error=error,
+            started_iso=started_iso,
+            completed_iso=completed_iso,
+        )
+        if not updated:
+            return
         metrics.structured_log(
-            kind="state_transition", job_id=job_id, tenant_id=tenant,
-            state_before=before, state_after=status, run_id=run_id,
+            kind="state_transition",
+            job_id=job_id,
+            tenant_id=tenant,
+            state_before=before,
+            state_after=status,
+            run_id=run_id,
         )
 
     async def search_step(self, spec, request, queries, delay):
@@ -102,7 +130,8 @@ class Activities:
             self._log_step("search", spec.job_id, spec.tenant_id)
             await _sleep_with_heartbeat(delay)
             return await self.search.search(
-                request, _seed(spec.job_id), 0.0, list(queries or []))
+                request, _seed(spec.job_id), 0.0, list(queries or [])
+            )
         finally:
             self.registry.record_work(spec.job_id, time.perf_counter() - t0)
 
@@ -146,12 +175,23 @@ def configure(registry: JobRegistry, **kwargs) -> Activities:
 
 
 @activity.defn
-async def record_status(job_id: str, status: str, error: str = "", started_iso: str = "", completed_iso: str = "", run_id: str = "") -> None:
-    await _get_a().record_status(job_id, status, error, started_iso, completed_iso, run_id)
+async def record_status(
+    job_id: str,
+    status: str,
+    error: str = "",
+    started_iso: str = "",
+    completed_iso: str = "",
+    run_id: str = "",
+) -> None:
+    await _get_a().record_status(
+        job_id, status, error, started_iso, completed_iso, run_id
+    )
 
 
 @activity.defn
-async def literature_step(spec: models.JobSpec, operation: str, data: dict, delay: float):
+async def literature_step(
+    spec: models.JobSpec, operation: str, data: dict, delay: float
+):
     from .literature import execute
 
     a = _get_a()
@@ -169,7 +209,9 @@ async def literature_step(spec: models.JobSpec, operation: str, data: dict, dela
 
 
 @activity.defn
-async def search_step(spec: models.JobSpec, request: str, queries: list, delay: float) -> list:
+async def search_step(
+    spec: models.JobSpec, request: str, queries: list, delay: float
+) -> list:
     return await _get_a().search_step(spec, request, queries, delay)
 
 

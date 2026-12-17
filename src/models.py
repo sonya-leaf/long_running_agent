@@ -59,6 +59,7 @@ class JobSpec:
     # Keep the relative value because deadline_iso changes between retries.
     deadline_seconds: int = 0
     created_iso: str = ""
+    requested_deadline_iso: str | None = None
 
 
 @dataclass
@@ -92,6 +93,7 @@ class JobStatus:
     started_iso: str = ""
     completed_iso: str = ""
     deadline_iso: str = ""
+    phase: str = ""
     report_path: str = ""
     publication: str = ""
     pending_approval_id: str = ""
@@ -101,7 +103,9 @@ class JobStatus:
     late_events: int = 0
     cancel_requested: bool = False
     published: bool = False  # point of no return: the side effect has committed
-    terminal_transitions: int = 0  # 1 = the single legitimate terminal transition; >1 = a mutation
+    terminal_transitions: int = (
+        0  # 1 = the single legitimate terminal transition; >1 = a mutation
+    )
     steps_executed: int = 0
     run_id: str = ""
     related_work_verdict: str = ""
@@ -136,6 +140,7 @@ class LoadSnapshot:
 @dataclass
 class WorkflowConfig:
     """Runtime settings captured as durable workflow input."""
+
     max_steps: int = 40
     default_deadline_seconds: int = 600
     delay_short_max: float = 0.4
@@ -182,10 +187,11 @@ class WorkflowConfig:
 @dataclass
 class JobSnapshot:
     """Durable state carried across a job workflow's continue_as_new."""
+
     spec: dict  # JobSpec asdict
     literature: dict = field(default_factory=dict)
     cfg: Optional[dict] = None
-    phase: int = 0          # which step _main resumes at (see _PHASE_*)
+    phase: int = 0  # which step _main resumes at (see _PHASE_*)
     papers: list = field(default_factory=list)
     rw: Optional[dict] = None
     report: str = ""

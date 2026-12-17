@@ -1,4 +1,5 @@
 import dataclasses
+from datetime import timedelta
 
 from temporalio.client import Client
 from temporalio.exceptions import WorkflowAlreadyStartedError
@@ -66,7 +67,9 @@ class TemporalClient:
 
     async def scheduler_load(self):
         try:
-            return await self.client.get_workflow_handle(self.scheduler_id).query("get_load")
+            return await self.client.get_workflow_handle(self.scheduler_id).query(
+                "get_load"
+            )
         except Exception:
             return None
 
@@ -78,22 +81,33 @@ class TemporalClient:
         """Authoritative, durable admission decision made by the scheduler for a
         submitted job: "admitted" | "rejected" | "pending"."""
         try:
-            return await self.client.get_workflow_handle(self.scheduler_id).query("get_admission", job_id)
+            return await self.client.get_workflow_handle(self.scheduler_id).query(
+                "get_admission", job_id, rpc_timeout=timedelta(seconds=2)
+            )
         except Exception:
             return "pending"
 
     async def get_event_result(self, job_id: str, event_id: str):
         """Confirmed event-processing result recorded by the workflow, or None."""
         try:
-            return await self.client.get_workflow_handle(job_id).query("get_event_result", event_id)
+            return await self.client.get_workflow_handle(job_id).query(
+                "get_event_result", event_id, rpc_timeout=timedelta(seconds=1)
+            )
         except RPCError:
             return None
 
     async def get_job_status(self, job_id: str):
         try:
-            return await self.client.get_workflow_handle(job_id).query("get_status")
+            return await self.client.get_workflow_handle(job_id).query(
+                "get_status", rpc_timeout=timedelta(seconds=4)
+            )
         except RPCError:
             return None
+
+    async def get_report(self, job_id: str) -> str:
+        return await self.client.get_workflow_handle(job_id).query(
+            "get_report", rpc_timeout=timedelta(seconds=4)
+        )
 
     async def try_signal(self, job_id: str, event: models.ExternalEvent) -> bool:
         """Signal if the workflow exists. Returns True if delivered, False if the
@@ -110,4 +124,6 @@ class TemporalClient:
 
     async def cancel_queued(self, job_id: str) -> None:
         await self.ensure_scheduler()
-        await self.client.get_workflow_handle(self.scheduler_id).signal("cancel_queued", job_id)
+        await self.client.get_workflow_handle(self.scheduler_id).signal(
+            "cancel_queued", job_id
+        )

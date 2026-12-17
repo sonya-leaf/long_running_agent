@@ -10,6 +10,7 @@ dependencies = [
     "httpx==0.28.1",
     "pydantic==2.14.4",
     "pypdf==7.1.1",
+    "python-dotenv==1.2.4",
 ]
 
 [build-system]
@@ -19,8 +20,15 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools]
 packages = ["src"]
 
-[tool.autopep8]
-# PEP8 style: whitespace/indentation/blank-line/line-length fixes only (safe set,
-# no import reordering / comparison rewriting). Enforced by `make lint`.
-max_line_length = 88
-select = "E1,E2,E3,E401,E501,E502,W1,W2,W3"
+[tool.setuptools.package-data]
+src = ["static/*"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "W"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

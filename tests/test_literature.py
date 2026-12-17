@@ -50,6 +50,7 @@ def test_literature_pipeline_and_snapshot(monkeypatch, follow_up):
         assert restored.literature == wf.literature
         assert restored.report == wf.report
         assert restored.phase == wf.phase
+
     asyncio.run(run())
 
 
@@ -57,8 +58,20 @@ def test_empty_evidence_is_a_summary_not_a_hypothesis():
     class Real:
         async def _chat(self, *args):
             raise AssertionError("empty search must not invent model evidence")
-    report = asyncio.run(execute(Real(), "summarize_papers", "topic", {
-        "notes": [], "papers": [], "reason": "No results", "search_budget_exhausted": True}))
+
+    report = asyncio.run(
+        execute(
+            Real(),
+            "summarize_papers",
+            "topic",
+            {
+                "notes": [],
+                "papers": [],
+                "reason": "No results",
+                "search_budget_exhausted": True,
+            },
+        )
+    )
     assert "No sufficiently relevant papers" in report
 
 
@@ -66,6 +79,7 @@ def test_review_rejects_fabricated_paper_ids():
     class Real:
         async def _chat(self, *args):
             return '{"action":"summarize","reason":"ok","notes":[{"id":"fake","relevant":true,"summary":"x"}]}'
+
     with pytest.raises(TransientError, match="exactly the supplied"):
         asyncio.run(execute(Real(), "review_papers", "topic", {"papers": []}))
 
@@ -75,9 +89,18 @@ def test_summary_citations_come_from_retrieval(citation, valid):
     class Real:
         async def _chat(self, *args):
             return f"Supported finding [{citation}]."
-    data = {"notes": [{"id": "p1", "relevant": True}],
-            "papers": [{"id": "p1", "title": "Paper", "authors": "Author",
-                        "source_url": "https://arxiv.org/abs/1234.56789"}]}
+
+    data = {
+        "notes": [{"id": "p1", "relevant": True}],
+        "papers": [
+            {
+                "id": "p1",
+                "title": "Paper",
+                "authors": "Author",
+                "source_url": "https://arxiv.org/abs/1234.56789",
+            }
+        ],
+    }
     if valid:
         report = asyncio.run(execute(Real(), "summarize_papers", "topic", data))
         assert "https://arxiv.org/abs/1234.56789" in report
@@ -101,10 +124,18 @@ def test_summary_prompt_contains_exact_citation_allowlist():
             {"id": "p1", "relevant": True},
         ],
         "papers": [
-            {"id": "p1", "title": "Relevant", "authors": "Author",
-             "source_url": "https://arxiv.org/abs/1111.11111"},
-            {"id": "p2", "title": "Irrelevant", "authors": "Author",
-             "source_url": "https://arxiv.org/abs/2222.22222"},
+            {
+                "id": "p1",
+                "title": "Relevant",
+                "authors": "Author",
+                "source_url": "https://arxiv.org/abs/1111.11111",
+            },
+            {
+                "id": "p2",
+                "title": "Irrelevant",
+                "authors": "Author",
+                "source_url": "https://arxiv.org/abs/2222.22222",
+            },
         ],
     }
 

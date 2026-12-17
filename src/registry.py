@@ -5,7 +5,9 @@ from pathlib import Path
 from typing import Optional
 
 from .config import REGISTRY_DB
-from .models import JobState
+from .models import REJECTED_STATE, TERMINAL_STATES, JobState
+
+FINAL = (*sorted(TERMINAL_STATES), REJECTED_STATE)
 
 
 class JobRegistry:
@@ -76,7 +78,17 @@ class JobRegistry:
                 attempts INTEGER
             )"""
         )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS by_event ON event_deliveries(event_id, id)"
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS pending ON event_deliveries(id) "
+            "WHERE outcome='delivering'"
+        )
         self._conn.commit()
+
+    def close(self) -> None:
+        self._conn.close()
 
     def create_or_get(self, key: str, spec: dict) -> tuple[str, bool, Optional[dict]]:
         """Atomically insert a job keyed by idempotency_key, or return the existing
@@ -90,8 +102,14 @@ class JobRegistry:
                     "INSERT OR IGNORE INTO jobs (job_id, idempotency_key, tenant_id, job_class, priority, "
                     "created_iso, deadline_iso, status, spec_json) VALUES (?,?,?,?,?,?,?,?,?)",
                     (
-                        spec["job_id"], key, spec["tenant_id"], spec["job_class"], spec["priority"],
-                        spec["created_iso"], spec["deadline_iso"], JobState.QUEUED.value,
+                        spec["job_id"],
+                        key,
+                        spec["tenant_id"],
+                        spec["job_class"],
+                        spec["priority"],
+                        spec["created_iso"],
+                        spec["deadline_iso"],
+                        JobState.QUEUED.value,
                         json.dumps(spec),
                     ),
                 )
@@ -109,18 +127,25 @@ class JobRegistry:
     def get_by_idempotency_key(self, key: str) -> Optional[dict]:
         with self._lock:
             row = self._conn.execute(
-                "SELECT * FROM jobs WHERE idempotency_key=?", (key,)).fetchone()
+                "SELECT * FROM jobs WHERE idempotency_key=?", (key,)
+            ).fetchone()
             return dict(row) if row else None
 
     def get(self, job_id: str) -> Optional[dict]:
         with self._lock:
             row = self._conn.execute(
-                "SELECT * FROM jobs WHERE job_id=?", (job_id,)).fetchone()
+                "SELECT * FROM jobs WHERE job_id=?", (job_id,)
+            ).fetchone()
             return dict(row) if row else None
 
     def update_status(
-        self, job_id: str, status: str, error: str = "", started_iso: str = "", completed_iso: str = ""
-    ) -> None:
+        self,
+        job_id: str,
+        status: str,
+        error: str = "",
+        started_iso: str = "",
+        completed_iso: str = "",
+    ) -> bool:
         with self._lock:
             fields = ["status=?"]
             args = [status]
@@ -128,20 +153,27 @@ class JobRegistry:
                 fields.append("error=?")
                 args.append(error)
             if started_iso:
-                fields.append("started_iso=?")
+                fields.append("started_iso=COALESCE(started_iso, ?)")
                 args.append(started_iso)
             if completed_iso:
                 fields.append("completed_iso=?")
                 args.append(completed_iso)
             args.append(job_id)
-            self._conn.execute(
-                f"UPDATE jobs SET {', '.join(fields)} WHERE job_id=?", args)
-            self._conn.commit()
+            # A delayed/retried Activity cannot reopen a finished job.
+            placeholders = ",".join("?" for _ in FINAL)
+            with self._conn:
+                cursor = self._conn.execute(
+                    f"UPDATE jobs SET {', '.join(fields)} WHERE job_id=? "
+                    f"AND status NOT IN ({placeholders})",
+                    (*args, *FINAL),
+                )
+            return cursor.rowcount == 1
 
     def list_all(self) -> list[dict]:
         with self._lock:
             rows = self._conn.execute(
-                "SELECT * FROM jobs ORDER BY created_iso").fetchall()
+                "SELECT * FROM jobs ORDER BY created_iso"
+            ).fetchall()
             return [dict(r) for r in rows]
 
     @staticmethod
@@ -151,14 +183,22 @@ class JobRegistry:
             return None
         return 1 if value else 0
 
-    def _append_delivery(self, event_id: str, job_id: str, event_type: str,
-                         payload: dict, received_iso: str, outcome: str,
-                         awaiting_approval: bool | None) -> int:
+    def _append_delivery(
+        self,
+        event_id: str,
+        job_id: str,
+        event_type: str,
+        payload: dict,
+        received_iso: str,
+        outcome: str,
+        awaiting_approval: bool | None,
+    ) -> int:
         """Append one delivery row and keep the event's delivery_count in sync.
         Caller holds the transaction and the connection lock."""
         self._conn.execute(
             "UPDATE events SET delivery_count = delivery_count + 1 WHERE event_id=?",
-            (event_id,))
+            (event_id,),
+        )
         attempt = self._conn.execute(
             "SELECT COUNT(*) AS n FROM event_deliveries WHERE event_id=?", (event_id,)
         ).fetchone()["n"]
@@ -166,12 +206,28 @@ class JobRegistry:
             "INSERT INTO event_deliveries (event_id, job_id, event_type, payload, "
             "received_iso, outcome, attempt_no, awaiting_approval) "
             "VALUES (?,?,?,?,?,?,?,?)",
-            (event_id, job_id, event_type, json.dumps(payload), received_iso,
-             outcome, attempt + 1, self._flag(awaiting_approval)),
+            (
+                event_id,
+                job_id,
+                event_type,
+                json.dumps(payload),
+                received_iso,
+                outcome,
+                attempt + 1,
+                self._flag(awaiting_approval),
+            ),
         )
         return int(cur.lastrowid)
 
-    def log_event(self, event_id: str, job_id: str, event_type: str, payload: dict, received_iso: str, outcome: str) -> int:
+    def log_event(
+        self,
+        event_id: str,
+        job_id: str,
+        event_type: str,
+        payload: dict,
+        received_iso: str,
+        outcome: str,
+    ) -> int:
         """Record one event delivery and return its delivery-log row id.
 
         The `events` table is keyed by globally unique event_id. `event_deliveries` is an
@@ -186,11 +242,18 @@ class JobRegistry:
                 self._conn.execute(
                     "INSERT OR IGNORE INTO events (event_id, job_id, event_type, payload, received_iso, outcome, delivery_count) "
                     "VALUES (?,?,?,?,?,?,0)",
-                    (event_id, job_id, event_type, json.dumps(
-                        payload), received_iso, outcome),
+                    (
+                        event_id,
+                        job_id,
+                        event_type,
+                        json.dumps(payload),
+                        received_iso,
+                        outcome,
+                    ),
                 )
                 did = self._append_delivery(
-                    event_id, job_id, event_type, payload, received_iso, outcome, None)
+                    event_id, job_id, event_type, payload, received_iso, outcome, None
+                )
                 self._conn.commit()
                 return did
             except Exception:
@@ -201,15 +264,26 @@ class JobRegistry:
         """Refine the outcome of a previously logged delivery (used after the API
         confirms what the workflow actually did with the event). Keeps the delivery
         log's outcome in sync without re-counting the delivery."""
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute(
-                "UPDATE event_deliveries SET outcome=? WHERE id=?", (
-                    outcome, delivery_id)
+                "UPDATE event_deliveries SET outcome=? WHERE id=? AND outcome='delivering'",
+                (outcome, delivery_id),
             )
-            self._conn.commit()
+            self._conn.execute(
+                "UPDATE events SET outcome=? WHERE outcome='delivering' "
+                "AND event_id=(SELECT event_id FROM event_deliveries WHERE id=?)",
+                (outcome, delivery_id),
+            )
 
-    def register_event(self, event_id: str, job_id: str, event_type: str, payload: dict, received_iso: str,
-                       awaiting_approval: bool | None = None):
+    def register_event(
+        self,
+        event_id: str,
+        job_id: str,
+        event_type: str,
+        payload: dict,
+        received_iso: str,
+        awaiting_approval: bool | None = None,
+    ):
         """Register and append an event delivery in one SQLite transaction.
 
         Concurrent calls are serialized. Conflicting envelopes are rejected before
@@ -228,7 +302,8 @@ class JobRegistry:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
                 row = self._conn.execute(
-                    "SELECT * FROM events WHERE event_id=?", (event_id,)).fetchone()
+                    "SELECT * FROM events WHERE event_id=?", (event_id,)
+                ).fetchone()
                 if row is not None:
                     if row["job_id"] != job_id:
                         self._conn.rollback()
@@ -241,28 +316,51 @@ class JobRegistry:
                         self._conn.rollback()
                         return ("conflict_envelope_mismatch", None, None, None)
                     # Preserve the first registration's approval eligibility.
-                    canonical = None if row["awaiting_approval"] is None else bool(
-                        row["awaiting_approval"])
+                    canonical = (
+                        None
+                        if row["awaiting_approval"] is None
+                        else bool(row["awaiting_approval"])
+                    )
                     prev = self._conn.execute(
                         "SELECT outcome FROM event_deliveries WHERE event_id=? ORDER BY id DESC LIMIT 1",
                         (event_id,),
                     ).fetchone()
                     prev_outcome = prev["outcome"] if prev else None
                     did = self._append_delivery(
-                        event_id, job_id, event_type, payload, received_iso,
-                        "delivering", canonical)
+                        event_id,
+                        job_id,
+                        event_type,
+                        payload,
+                        received_iso,
+                        "delivering"
+                        if prev_outcome == "delivering"
+                        else "deduplicated",
+                        canonical,
+                    )
                     self._conn.commit()
                     return ("redelivery", did, prev_outcome, canonical)
                 self._conn.execute(
                     "INSERT INTO events (event_id, job_id, event_type, payload, received_iso, outcome, delivery_count, awaiting_approval) "
                     "VALUES (?,?,?,?,?,?,0,?)",
-                    (event_id, job_id, event_type, json.dumps(
-                        payload), received_iso, "delivering",
-                     self._flag(awaiting_approval)),
+                    (
+                        event_id,
+                        job_id,
+                        event_type,
+                        json.dumps(payload),
+                        received_iso,
+                        "delivering",
+                        self._flag(awaiting_approval),
+                    ),
                 )
                 did = self._append_delivery(
-                    event_id, job_id, event_type, payload, received_iso,
-                    "delivering", awaiting_approval)
+                    event_id,
+                    job_id,
+                    event_type,
+                    payload,
+                    received_iso,
+                    "delivering",
+                    awaiting_approval,
+                )
                 self._conn.commit()
                 return ("new", did, None, awaiting_approval)
             except Exception:
@@ -272,7 +370,8 @@ class JobRegistry:
     def get_events(self, job_id: str) -> list[dict]:
         with self._lock:
             rows = self._conn.execute(
-                "SELECT * FROM events WHERE job_id=? ORDER BY received_iso", (job_id,)).fetchall()
+                "SELECT * FROM events WHERE job_id=? ORDER BY received_iso", (job_id,)
+            ).fetchall()
             return [dict(r) for r in rows]
 
     def pending_deliveries(self) -> list[dict]:
@@ -291,11 +390,12 @@ class JobRegistry:
         with self._lock:
             if job_id is None:
                 rows = self._conn.execute(
-                    "SELECT * FROM event_deliveries ORDER BY id").fetchall()
+                    "SELECT * FROM event_deliveries ORDER BY id"
+                ).fetchall()
             else:
                 rows = self._conn.execute(
-                    "SELECT * FROM event_deliveries WHERE job_id=? ORDER BY id", (
-                        job_id,)
+                    "SELECT * FROM event_deliveries WHERE job_id=? ORDER BY id",
+                    (job_id,),
                 ).fetchall()
             return [dict(r) for r in rows]
 
@@ -313,7 +413,8 @@ class JobRegistry:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
                 row = self._conn.execute(
-                    "SELECT tenant_id FROM jobs WHERE job_id=?", (job_id,)).fetchone()
+                    "SELECT tenant_id FROM jobs WHERE job_id=?", (job_id,)
+                ).fetchone()
                 tenant = row["tenant_id"] if row else ""
                 self._conn.execute(
                     "INSERT INTO job_work (job_id, tenant_id, work_seconds, attempts) VALUES (?,?,?,1) "
@@ -325,6 +426,13 @@ class JobRegistry:
             except Exception:
                 self._conn.rollback()
                 raise
+
+    def get_publication(self, job_id: str) -> str | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT content FROM publications WHERE publication_id=?", (job_id,)
+            ).fetchone()
+            return row["content"] if row else None
 
     def publish(self, publication_id: str, content: str, created_at: float) -> dict:
         """Idempotent durable publication: INSERT OR IGNORE on a UNIQUE
@@ -340,12 +448,20 @@ class JobRegistry:
                 )
                 self._conn.commit()
                 if cur.rowcount:
-                    return {"publication_id": publication_id, "created_at": created_at, "duplicate": False}
+                    return {
+                        "publication_id": publication_id,
+                        "created_at": created_at,
+                        "duplicate": False,
+                    }
                 row = self._conn.execute(
-                    "SELECT created_at FROM publications WHERE publication_id=?", (
-                        publication_id,)
+                    "SELECT created_at FROM publications WHERE publication_id=?",
+                    (publication_id,),
                 ).fetchone()
-                return {"publication_id": publication_id, "created_at": row["created_at"], "duplicate": True}
+                return {
+                    "publication_id": publication_id,
+                    "created_at": row["created_at"],
+                    "duplicate": True,
+                }
             except Exception:
                 self._conn.rollback()
                 raise
@@ -375,7 +491,9 @@ def read_work_totals(db_path: Path) -> dict:
         rows = conn.execute(
             "SELECT tenant_id, SUM(work_seconds) AS w, SUM(attempts) AS a FROM job_work GROUP BY tenant_id"
         ).fetchall()
-        return {r[0]: {"work_seconds": r[1] or 0.0, "attempts": r[2] or 0} for r in rows}
+        return {
+            r[0]: {"work_seconds": r[1] or 0.0, "attempts": r[2] or 0} for r in rows
+        }
     except sqlite3.OperationalError:
         return {}
     finally:

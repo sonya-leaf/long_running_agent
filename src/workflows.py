@@ -1,11 +1,12 @@
 import asyncio
 import dataclasses
+from bisect import bisect_right
 from datetime import datetime, timedelta, timezone
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
-from temporalio.workflow import ParentClosePolicy
 from temporalio.exceptions import ActivityError
+from temporalio.workflow import ParentClosePolicy
 
 from . import models
 
@@ -94,30 +95,30 @@ class ResearchJobWorkflow:
         # Every signal grows the Temporal history regardless of dedup, so count it
         # toward the bounded-history continue_as_new trigger.
         self._events_since_continue += 1
-        if self.state in {s.value for s in models.TERMINAL_STATES}:
-            # An event delivered to an already-terminal job is recorded (not counted
-            # as a real state mutation) and ignored — terminal state is immutable.
-            self.event_results[event.event_id] = {
-                "event_id": event.event_id, "event_type": event.event_type,
-                "outcome": "ignored_terminal", "state_before": self.state, "state_after": self.state,
-            }
-            self._bound_event_state()
-            return
         if event.event_id in self.seen_events:
-            self.dup_events += 1  # duplicate event delivered -> ignored
-            self.event_results[event.event_id] = {
-                "event_id": event.event_id, "event_type": event.event_type,
-                "outcome": "deduplicated", "state_before": self.state, "state_after": self.state,
-            }
-            self._bound_event_state()
+            # Keep the original outcome queryable if the first ACK was lost.
+            self.dup_events += 1
             return
         self.seen_events[event.event_id] = True
+        if self.state in models.TERMINAL_STATES:
+            self.event_results[event.event_id] = {
+                "event_id": event.event_id,
+                "event_type": event.event_type,
+                "outcome": "ignored_terminal",
+                "state_before": self.state,
+                "state_after": self.state,
+            }
+            self._bound_event_state()
+            return
         sb = self.state
         if event.event_type == models.EventType.CANCEL.value:
             self.cancel_requested = True
             self.event_results[event.event_id] = {
-                "event_id": event.event_id, "event_type": event.event_type,
-                "outcome": "cancel_requested", "state_before": sb, "state_after": self.state,
+                "event_id": event.event_id,
+                "event_type": event.event_type,
+                "outcome": "cancel_requested",
+                "state_before": sb,
+                "state_after": self.state,
             }
         elif event.event_type == models.EventType.APPROVAL.value:
             aid = event.payload.get("approval_id")
@@ -126,43 +127,59 @@ class ResearchJobWorkflow:
                 # The first valid decision is final.
                 self.late_events += 1
                 self.event_results[event.event_id] = {
-                    "event_id": event.event_id, "event_type": event.event_type,
-                    "outcome": "ignored_decision_fixed", "approval_id": aid,
-                    "decision": decision, "state_before": sb, "state_after": self.state,
+                    "event_id": event.event_id,
+                    "event_type": event.event_type,
+                    "outcome": "ignored_decision_fixed",
+                    "approval_id": aid,
+                    "decision": decision,
+                    "state_before": sb,
+                    "state_after": self.state,
                 }
             elif self.pending_approval and aid == self.pending_approval.approval_id:
                 if event.awaiting_approval is False:
                     # A premature approval remains invalid after delayed delivery.
                     self.late_events += 1
                     self.event_results[event.event_id] = {
-                        "event_id": event.event_id, "event_type": event.event_type,
-                        "outcome": "late_approval", "approval_id": aid,
-                        "decision": decision, "state_before": sb,
+                        "event_id": event.event_id,
+                        "event_type": event.event_type,
+                        "outcome": "late_approval",
+                        "approval_id": aid,
+                        "decision": decision,
+                        "state_before": sb,
                         "state_after": self.state,
                     }
                 else:
                     self.approval_received = True
                     self.approval_decision = decision
-                    self.approvals.append(
-                        {"approval_id": aid, "decision": decision})
+                    self.approvals.append({"approval_id": aid, "decision": decision})
                     self.event_results[event.event_id] = {
-                        "event_id": event.event_id, "event_type": event.event_type,
+                        "event_id": event.event_id,
+                        "event_type": event.event_type,
                         "outcome": "approved" if decision == "approve" else "rejected",
-                        "approval_id": aid, "decision": decision,
-                        "state_before": sb, "state_after": self.state,
+                        "approval_id": aid,
+                        "decision": decision,
+                        "state_before": sb,
+                        "state_after": self.state,
                     }
             else:
                 # approval in an inappropriate state / unknown approval_id
                 self.late_events += 1
                 self.event_results[event.event_id] = {
-                    "event_id": event.event_id, "event_type": event.event_type,
-                    "outcome": "late_approval", "approval_id": aid, "decision": decision,
-                    "state_before": sb, "state_after": self.state,
+                    "event_id": event.event_id,
+                    "event_type": event.event_type,
+                    "outcome": "late_approval",
+                    "approval_id": aid,
+                    "decision": decision,
+                    "state_before": sb,
+                    "state_after": self.state,
                 }
         else:  # test_event and any unknown-but-validated event
             self.event_results[event.event_id] = {
-                "event_id": event.event_id, "event_type": event.event_type,
-                "outcome": "logged", "state_before": sb, "state_after": self.state,
+                "event_id": event.event_id,
+                "event_type": event.event_type,
+                "outcome": "logged",
+                "state_before": sb,
+                "state_after": self.state,
             }
         self._bound_event_state()
 
@@ -171,11 +188,26 @@ class ResearchJobWorkflow:
         self.resume_granted = True
 
     @workflow.query
+    def get_report(self) -> str:
+        """Expose the actual draft for review before any publication occurs."""
+        return self.report
+
+    @workflow.query
     def get_status(self) -> models.JobStatus:
         return models.JobStatus(
             job_id=self.spec.job_id if self.spec else "",
             tenant_id=self.spec.tenant_id if self.spec else "",
             state=self.state,
+            phase=(
+                "plan_search",
+                "search",
+                "review_papers",
+                "outline_summary",
+                "summarize_papers",
+                "approval",
+                "save_report",
+                "publish",
+            )[self.phase],
             job_class=self.spec.job_class if self.spec else models.JobClass.SHORT.value,
             priority=self.spec.priority if self.spec else 0,
             error=self.error,
@@ -183,12 +215,15 @@ class ResearchJobWorkflow:
             deadline_iso=self._deadline.isoformat() if self._deadline else "",
             report_path=self.report_path,
             publication=self.publication,
-            pending_approval_id=self.pending_approval.approval_id if self.pending_approval else "",
+            pending_approval_id=self.pending_approval.approval_id
+            if self.pending_approval
+            else "",
             awaiting_approval=bool(
                 self.pending_approval
                 and self.approval_decision is None
                 and not self.cancel_requested
-                and self.state == models.JobState.WAITING_EVENT.value),
+                and self.state == models.JobState.WAITING_EVENT.value
+            ),
             approvals=list(self.approvals),
             dup_events=self.dup_events,
             late_events=self.late_events,
@@ -201,16 +236,20 @@ class ResearchJobWorkflow:
             related_work_reason=self.rw.reason if self.rw else "",
             papers_reviewed=len(self.papers),
             review_search_round=self.review_search_round,
-            related_work_papers=[{
-                "id": p.id,
-                "title": p.title,
-                "authors": p.authors,
-                "text_source": p.text_source,
-                "source_url": p.source_url,
-            } for p in self.papers],
+            related_work_papers=[
+                {
+                    "id": p.id,
+                    "title": p.title,
+                    "authors": p.authors,
+                    "text_source": p.text_source,
+                    "source_url": p.source_url,
+                }
+                for p in self.papers
+            ],
             literature_notes=list(self.literature.get("notes", [])),
             search_budget_exhausted=bool(
-                self.literature.get("search_budget_exhausted", False)),
+                self.literature.get("search_budget_exhausted", False)
+            ),
         )
 
     @workflow.query
@@ -241,9 +280,9 @@ class ResearchJobWorkflow:
         # Count logical agent steps and enforce the global MAX_STEPS cap (from the
         # creation-time snapshot, so a restart with a different MAX_STEPS does not
         # change in-flight jobs); the follow-up search limit must not bypass it.
-        self.steps_executed += 1
-        if self.steps_executed > self._cfg().max_steps:
+        if self.steps_executed >= self._cfg().max_steps:
             raise _StepsExceeded()
+        self.steps_executed += 1
 
     def _bound_event_state(self) -> None:
         # Retain only the most recent event IDs/results. Cancellation has separate
@@ -294,7 +333,9 @@ class ResearchJobWorkflow:
         if parent is None:
             return
         try:
-            await workflow.get_external_workflow_handle(parent.workflow_id).signal(signal_name, payload)
+            await workflow.get_external_workflow_handle(parent.workflow_id).signal(
+                signal_name, payload
+            )
         except Exception:  # parent gone; best-effort
             pass
 
@@ -325,14 +366,27 @@ class ResearchJobWorkflow:
             try:
                 if self.spec.deadline_iso:
                     self._deadline = datetime.fromisoformat(
-                        self.spec.deadline_iso).astimezone(timezone.utc)
+                        self.spec.deadline_iso
+                    ).astimezone(timezone.utc)
                 else:
-                    self._deadline = _now() + timedelta(seconds=self._cfg().default_deadline_seconds)
+                    self._deadline = _now() + timedelta(
+                        seconds=self._cfg().default_deadline_seconds
+                    )
             except ValueError:
                 # A malformed deadline must not crash the workflow; fall back to default.
-                self._deadline = _now() + timedelta(seconds=self._cfg().default_deadline_seconds)
+                self._deadline = _now() + timedelta(
+                    seconds=self._cfg().default_deadline_seconds
+                )
             self.state = models.JobState.RUNNING.value
-            await self._exec(record_status, self.spec.job_id, models.JobState.RUNNING.value, "", _now().isoformat(), "", workflow.info().run_id)
+            await self._exec(
+                record_status,
+                self.spec.job_id,
+                models.JobState.RUNNING.value,
+                "",
+                _now().isoformat(),
+                "",
+                workflow.info().run_id,
+            )
         delay = self._delay(self.spec.job_class)
 
         try:
@@ -351,17 +405,34 @@ class ResearchJobWorkflow:
             ctype = getattr(cause, "type", None)
             cmsg = getattr(cause, "message", None) or str(e)
             if ctype == "PermanentError":
-                outcome, self.error = models.JobState.FAILED.value, f"permanent error: {cmsg}"
+                outcome, self.error = (
+                    models.JobState.FAILED.value,
+                    f"permanent error: {cmsg}",
+                )
             else:
-                outcome, self.error = models.JobState.FAILED.value, f"transient errors exhausted after retries: {cmsg}"
+                outcome, self.error = (
+                    models.JobState.FAILED.value,
+                    f"transient errors exhausted after retries: {cmsg}",
+                )
         except Exception as e:
-            outcome, self.error = models.JobState.FAILED.value, f"transient errors exhausted: {e}"
+            outcome, self.error = (
+                models.JobState.FAILED.value,
+                f"transient errors exhausted: {e}",
+            )
 
         self.state = outcome
         # Count actual terminal transitions: exactly one is legitimate; a value > 1
         # would mean the terminal state was mutated (which the race rule forbids).
         self.terminal_transitions += 1
-        await self._exec(record_status, self.spec.job_id, outcome, self.error, "", _now().isoformat(), workflow.info().run_id)
+        await self._exec(
+            record_status,
+            self.spec.job_id,
+            outcome,
+            self.error,
+            "",
+            _now().isoformat(),
+            workflow.info().run_id,
+        )
         await self._notify_parent("job_done", self.spec.job_id)
         return outcome
 
@@ -371,6 +442,7 @@ class ResearchJobWorkflow:
         while True:
             if self.phase == self._PHASE_APPROVAL:
                 self._maybe_continue()
+                self._check_boundary()
                 approval = await self._await_approval()
                 if approval == models.JobState.CANCELLED.value:
                     return models.JobState.CANCELLED.value
@@ -382,13 +454,21 @@ class ResearchJobWorkflow:
                 self._maybe_continue()
                 self._check_boundary()
                 self._count_step()
-                self.report_path = await self._exec(save_report_step, self.spec.job_id, self.spec.tenant_id, self.report)
+                self.report_path = await self._exec(
+                    save_report_step, self.spec.job_id, self.spec.tenant_id, self.report
+                )
                 self.phase = self._PHASE_PUBLISH
             elif self.phase == self._PHASE_PUBLISH:
                 self._maybe_continue()
                 self._check_boundary()
                 self._count_step()
-                pub = await self._exec(publish_step, self.spec.job_id, self.spec.tenant_id, self.report, self._publish_delay(delay))
+                pub = await self._exec(
+                    publish_step,
+                    self.spec.job_id,
+                    self.spec.tenant_id,
+                    self.report,
+                    self._publish_delay(delay),
+                )
                 self.publication = pub.get("publication_id", "")
                 # Publication is the point of no return; the outcome is now success.
                 self.published = True
@@ -401,7 +481,8 @@ class ResearchJobWorkflow:
         if self._events_since_continue >= self._cfg().max_events_per_job:
             # Temporal returns continue_as_new input as a dict.
             workflow.continue_as_new(
-                {**dataclasses.asdict(self._snapshot_obj()), "__job_snapshot": True})
+                {**dataclasses.asdict(self._snapshot_obj()), "__job_snapshot": True}
+            )
 
     async def _literature_main(self, delay: float) -> None:
         # Results and phase are durable, including follow-up search decisions.
@@ -411,13 +492,18 @@ class ResearchJobWorkflow:
             self._count_step()
             if self.phase == self._PHASE_PLAN:
                 self.literature = await self._exec(
-                    literature_step, self.spec, "plan_search", {}, delay)
+                    literature_step, self.spec, "plan_search", {}, delay
+                )
                 await self._step_boundary_pause()
                 self.phase = self._PHASE_SEARCH
             elif self.phase == self._PHASE_SEARCH:
-                found = await self._exec(search_step, self.spec,
-                                         self.literature["request"],
-                                         self.literature["queries"], delay)
+                found = await self._exec(
+                    search_step,
+                    self.spec,
+                    self.literature["request"],
+                    self.literature["queries"],
+                    delay,
+                )
                 merged = {p.id: p for p in self.papers}
                 for p in found:
                     paper = models.as_obj(p, models.Paper)
@@ -426,30 +512,53 @@ class ResearchJobWorkflow:
                 self.phase = self._PHASE_REVIEW
             elif self.phase == self._PHASE_REVIEW:
                 review = await self._exec(
-                    literature_step, self.spec, "review_papers",
-                    {**self.literature, "papers": [dataclasses.asdict(p) for p in self.papers]}, delay)
+                    literature_step,
+                    self.spec,
+                    "review_papers",
+                    {
+                        **self.literature,
+                        "papers": [dataclasses.asdict(p) for p in self.papers],
+                    },
+                    delay,
+                )
                 self.literature.update(review)
-                cap = min(self._cfg().review_search_max_rounds,
-                          self.spec.max_loop_iterations - 1)
+                cap = min(
+                    self._cfg().review_search_max_rounds,
+                    self.spec.max_loop_iterations - 1,
+                )
                 if review["action"] == "search_more" and self.review_search_round < cap:
                     self.review_search_round += 1
-                    self.literature["queries"] = review["queries"][:self._cfg(
-                    ).review_search_max_queries]
+                    self.literature["queries"] = review["queries"][
+                        : self._cfg().review_search_max_queries
+                    ]
                     self.phase = self._PHASE_SEARCH
                 else:
                     limited = review["action"] == "search_more"
                     self.literature["search_budget_exhausted"] = limited
                     self.rw = models.RelatedWorkResult(
-                        self.papers, "limited" if limited else "ready", review["reason"])
+                        self.papers, "limited" if limited else "ready", review["reason"]
+                    )
                     self.phase = self._PHASE_OUTLINE
             elif self.phase == self._PHASE_OUTLINE:
                 self.literature["outline"] = await self._exec(
-                    literature_step, self.spec, "outline_summary", self.literature, delay)
+                    literature_step,
+                    self.spec,
+                    "outline_summary",
+                    self.literature,
+                    delay,
+                )
                 self.phase = self._PHASE_SUMMARIZE
             elif self.phase == self._PHASE_SUMMARIZE:
                 self.report = await self._exec(
-                    literature_step, self.spec, "summarize_papers",
-                    {**self.literature, "papers": [dataclasses.asdict(p) for p in self.papers]}, delay)
+                    literature_step,
+                    self.spec,
+                    "summarize_papers",
+                    {
+                        **self.literature,
+                        "papers": [dataclasses.asdict(p) for p in self.papers],
+                    },
+                    delay,
+                )
                 self.phase = self._PHASE_APPROVAL
 
     def _snapshot_obj(self) -> models.JobSnapshot:
@@ -469,8 +578,9 @@ class ResearchJobWorkflow:
             deadline_iso=self._deadline.isoformat() if self._deadline else "",
             approval_decision=self.approval_decision,
             cancel_requested=self.cancel_requested,
-            pending_approval=dataclasses.asdict(
-                self.pending_approval) if self.pending_approval else None,
+            pending_approval=dataclasses.asdict(self.pending_approval)
+            if self.pending_approval
+            else None,
             approvals=list(self.approvals),
             seen_events=list(self.seen_events.keys()),
             event_results=dict(self.event_results),
@@ -497,13 +607,15 @@ class ResearchJobWorkflow:
         self.publication = snap.publication
         self.state = snap.state
         self.error = snap.error
-        self._deadline = datetime.fromisoformat(
-            snap.deadline_iso) if snap.deadline_iso else None
+        self._deadline = (
+            datetime.fromisoformat(snap.deadline_iso) if snap.deadline_iso else None
+        )
         self.approval_decision = snap.approval_decision
         self.approval_received = snap.approval_decision is not None
         self.cancel_requested = snap.cancel_requested
         self.pending_approval = models.as_obj(
-            snap.pending_approval, models.ApprovalRequest)
+            snap.pending_approval, models.ApprovalRequest
+        )
         self.approvals = list(snap.approvals)
         self.seen_events = {eid: True for eid in snap.seen_events}
         self.event_results = dict(snap.event_results)
@@ -520,8 +632,10 @@ class ResearchJobWorkflow:
         # change when the workflow resumes after continue_as_new.
         if self.pending_approval is None:
             self.pending_approval = models.ApprovalRequest(
-                approval_id=f"{self.spec.job_id}:approval:1", job_id=self.spec.job_id,
-                draft_summary=self.report[:200], created_iso=_now().isoformat(),
+                approval_id=f"{self.spec.job_id}:approval:1",
+                job_id=self.spec.job_id,
+                draft_summary=self.report[:200],
+                created_iso=_now().isoformat(),
             )
         return self.pending_approval
 
@@ -531,7 +645,14 @@ class ResearchJobWorkflow:
         if self.approval_decision is None and not self.cancel_requested:
             self.state = models.JobState.WAITING_EVENT.value
             self._ensure_pending_approval()
-            await self._exec(record_status, self.spec.job_id, models.JobState.WAITING_EVENT.value, "", "", "")
+            await self._exec(
+                record_status,
+                self.spec.job_id,
+                models.JobState.WAITING_EVENT.value,
+                "",
+                "",
+                "",
+            )
             # Release the scheduler slot while waiting (waiting != executing).
             await self._notify_parent("job_waiting", self.spec.job_id)
 
@@ -540,7 +661,8 @@ class ResearchJobWorkflow:
                 raise _DeadlineExceeded()
             try:
                 await workflow.wait_condition(
-                    lambda: self.approval_received or self.cancel_requested
+                    lambda: self.approval_received
+                    or self.cancel_requested
                     or self._events_since_continue >= self._cfg().max_events_per_job,
                     timeout=remaining,
                     timeout_summary="wait-for-approval",
@@ -550,22 +672,26 @@ class ResearchJobWorkflow:
             # Compact history if too many events arrive during the approval wait.
             self._maybe_continue()
 
-        if self.cancel_requested:
-            return models.JobState.CANCELLED.value
+        self._check_boundary()
         if self.approval_decision != "approve":
             return models.JobState.FAILED.value
 
         # Approved: re-acquire a scheduler slot to finish (bounded tail).
         self.state = models.JobState.RUNNING.value
-        await self._exec(record_status, self.spec.job_id, models.JobState.RUNNING.value, "", "", "")
+        await self._exec(
+            record_status, self.spec.job_id, models.JobState.RUNNING.value, "", "", ""
+        )
         await self._notify_parent("job_resumed", self.spec.job_id)
         remaining = self._remaining().total_seconds()
         if remaining <= 0:
             raise _DeadlineExceeded()
-        if workflow.info().parent is not None:  # only wait for a slot under the scheduler
+        if (
+            workflow.info().parent is not None
+        ):  # only wait for a slot under the scheduler
             try:
                 await workflow.wait_condition(
-                    lambda: self.resume_granted or self.cancel_requested, timeout=remaining,
+                    lambda: self.resume_granted or self.cancel_requested,
+                    timeout=remaining,
                     timeout_summary="wait-for-slot",
                 )
             except asyncio.TimeoutError:
@@ -587,7 +713,9 @@ class SchedulerWorkflow:
         self.max_concurrency = 0
         self.max_per_user = 0
         self.queue_limit = 0
-        self.wcfg: models.WorkflowConfig = models.WorkflowConfig()  # durable per-job config
+        self.wcfg: models.WorkflowConfig = (
+            models.WorkflowConfig()
+        )  # durable per-job config
         self.task_queue: str = ""
         self.pending: dict[str, list[str]] = {}  # user -> ordered job_ids
         self.job_specs: dict[str, models.JobSpec] = {}
@@ -599,7 +727,9 @@ class SchedulerWorkflow:
         self.running: set[str] = set()
         self.running_per_user: dict[str, int] = {}
         self.last_user: str | None = None
-        self.pending_ids: set = set()  # O(1) membership only; never iterated for ordering
+        self.pending_ids: set = (
+            set()
+        )  # O(1) membership only; never iterated for ordering
         self.admitted_total: int = 0
         self.rejected_total: int = 0
         self.completed_total: int = 0
@@ -650,15 +780,30 @@ class SchedulerWorkflow:
         # A rejected job never enters the dispatch structures.
         if spec.job_id in self.rejected_ids:
             self.admission[spec.job_id] = "rejected"
-            await self._run_scheduler_activity(record_status, spec.job_id, models.REJECTED_STATE, "rejected at admission", "", "")
+            await self._run_scheduler_activity(
+                record_status,
+                spec.job_id,
+                models.REJECTED_STATE,
+                "rejected at admission",
+                "",
+                "",
+            )
             return
         # The API waits for this durable admission decision before responding.
         if self.queue_limit and self._active_total() >= self.queue_limit:
             self.rejected_total += 1
+            self._since_rollover += 1
             self.rejected_ids[spec.job_id] = True
             self.admission[spec.job_id] = "rejected"
             self._bound_admission()
-            await self._run_scheduler_activity(record_status, spec.job_id, models.REJECTED_STATE, "queue limit exceeded", "", "")
+            await self._run_scheduler_activity(
+                record_status,
+                spec.job_id,
+                models.REJECTED_STATE,
+                "queue limit exceeded",
+                "",
+                "",
+            )
             return
         self.job_specs[spec.job_id] = spec
         self.job_user[spec.job_id] = spec.tenant_id
@@ -680,8 +825,12 @@ class SchedulerWorkflow:
             self.completed_total += 1
             self._since_rollover += 1
             await self._run_scheduler_activity(
-                record_status, spec.job_id, models.JobState.CANCELLED.value,
-                "cancelled before dispatch (race)", "", _now().isoformat(),
+                record_status,
+                spec.job_id,
+                models.JobState.CANCELLED.value,
+                "cancelled before dispatch (race)",
+                "",
+                _now().isoformat(),
             )
             self._forget(spec.job_id)
 
@@ -707,7 +856,8 @@ class SchedulerWorkflow:
         # Run a scheduler-side activity (record_status) with durable, replay-safe
         # retry/timeout taken from the creation-time WorkflowConfig (never env).
         await _run_activity(
-            fn, *args,
+            fn,
+            *args,
             start_to_close_timeout=self._rt(),
             heartbeat_timeout=self._rt(),
             retry_policy=self._retry_policy(),
@@ -716,26 +866,32 @@ class SchedulerWorkflow:
     def _deadline_of(self, spec: models.JobSpec) -> datetime:
         if spec.deadline_iso:
             try:
-                return datetime.fromisoformat(spec.deadline_iso).astimezone(timezone.utc)
+                return datetime.fromisoformat(spec.deadline_iso).astimezone(
+                    timezone.utc
+                )
             except ValueError:
                 pass
         return _now() + timedelta(seconds=self.wcfg.default_deadline_seconds)
 
     def _next_queued_deadline(self) -> datetime | None:
         # min() is order-independent over the set, so this is replay-deterministic.
-        dl = [self.deadline_by_job[jid]
-              for jid in self.pending_ids if jid in self.deadline_by_job]
+        dl = [
+            self.deadline_by_job[jid]
+            for jid in self.pending_ids
+            if jid in self.deadline_by_job
+        ]
         return min(dl) if dl else None
 
     async def _expire_queued(self) -> None:
         now = _now()
         expired = [
-            jid for jid in self.pending_ids if self.deadline_by_job.get(jid, now) <= now]
+            jid for jid in self.pending_ids if self.deadline_by_job.get(jid, now) <= now
+        ]
         # Deterministic order: oldest enqueued first, then job_id (stable across replay).
         expired.sort(key=lambda jid: (self.enqueued_at.get(jid, now), jid))
         for jid in expired:
             user = self.job_user.get(jid)
-            if user and jid in self.job_specs:
+            if user and jid in self.pending_ids:
                 self.pending[user].remove(jid)
                 if not self.pending[user]:
                     self.pending.pop(user, None)
@@ -744,8 +900,12 @@ class SchedulerWorkflow:
                 self.completed_total += 1
                 self._since_rollover += 1
                 await self._run_scheduler_activity(
-                    record_status, jid, models.JobState.TIMED_OUT.value,
-                    "deadline exceeded in queue", "", _now().isoformat(),
+                    record_status,
+                    jid,
+                    models.JobState.TIMED_OUT.value,
+                    "deadline exceeded in queue",
+                    "",
+                    _now().isoformat(),
                 )
                 self._forget(jid)
 
@@ -794,11 +954,15 @@ class SchedulerWorkflow:
         if job_id in self.cancel_requested:
             ev = models.ExternalEvent(
                 event_id=f"sched-cancel-{job_id}-waiting",
-                job_id=job_id, event_type=models.EventType.CANCEL.value,
-                payload={}, received_iso=_now().isoformat(),
+                job_id=job_id,
+                event_type=models.EventType.CANCEL.value,
+                payload={},
+                received_iso=_now().isoformat(),
             )
             try:
-                await workflow.get_external_workflow_handle(job_id).signal("submit_event", ev)
+                await workflow.get_external_workflow_handle(job_id).signal(
+                    "submit_event", ev
+                )
             except Exception:
                 pass
 
@@ -818,7 +982,7 @@ class SchedulerWorkflow:
                 # Ready but the job is unknown (already forgotten/terminal): a late
                 # resume for a finished job. Drop it — no slot to grant.
                 return
-        self.resume_pending[job_id] = _now()
+        self.resume_pending.setdefault(job_id, _now())
 
     @workflow.signal
     async def job_done(self, job_id: str) -> None:
@@ -861,7 +1025,12 @@ class SchedulerWorkflow:
             self.completed_total += 1
             self._since_rollover += 1
             await self._run_scheduler_activity(
-                record_status, job_id, models.JobState.CANCELLED.value, "cancelled while queued", "", _now().isoformat(),
+                record_status,
+                job_id,
+                models.JobState.CANCELLED.value,
+                "cancelled while queued",
+                "",
+                _now().isoformat(),
             )
             self._forget(job_id)
             return
@@ -872,26 +1041,39 @@ class SchedulerWorkflow:
         if job_id in self.running or mode in ("running", "waiting"):
             ev = models.ExternalEvent(
                 event_id=f"sched-cancel-{job_id}-{_now().timestamp()}",
-                job_id=job_id, event_type=models.EventType.CANCEL.value,
-                payload={}, received_iso=_now().isoformat(),
+                job_id=job_id,
+                event_type=models.EventType.CANCEL.value,
+                payload={},
+                received_iso=_now().isoformat(),
             )
             try:
-                await workflow.get_external_workflow_handle(job_id).signal("submit_event", ev)
+                await workflow.get_external_workflow_handle(job_id).signal(
+                    "submit_event", ev
+                )
             except Exception:
                 pass  # child not yet created; durable flag will stop _start_child
 
     @workflow.query
     def get_load(self) -> models.LoadSnapshot:
         # oldest_queued_age must only reflect jobs still queued (not running/completed).
-        queued_ages = [(_now() - self.enqueued_at[jid]).total_seconds()
-                       for jid in self.pending_ids if jid in self.enqueued_at]
-        oldest = max(queued_ages) if queued_ages else 0.0
+        queued_ages = [
+            (_now() - self.enqueued_at[jid]).total_seconds()
+            for jid in self.pending_ids
+            if jid in self.enqueued_at
+        ]
+        per_user = {u: len(q) for u, q in self.pending.items()}
+        for jid, since in self.resume_pending.items():
+            if jid not in self.running:
+                user = self.job_user[jid]
+                per_user[user] = per_user.get(user, 0) + 1
+                queued_ages.append((_now() - since).total_seconds())
+        oldest = max(queued_ages, default=0.0)
         return models.LoadSnapshot(
             policy=self.policy_name,
-            queued_total=self._pending_total(),
+            queued_total=sum(per_user.values()),
             running_total=len(self.running),
             running_per_user=dict(self.running_per_user),
-            queue_per_user={u: len(q) for u, q in self.pending.items()},
+            queue_per_user=per_user,
             admitted_total=self.admitted_total,
             rejected_total=self.rejected_total,
             completed_total=self.completed_total,
@@ -910,7 +1092,11 @@ class SchedulerWorkflow:
     def _waiting_count(self) -> int:
         # Jobs in WAITING_EVENT that released their slot: non-terminal, not running,
         # not queued. They are counted by admission (active workload) but not queued.
-        return sum(1 for m in self.job_mode.values() if m == "waiting")
+        return sum(
+            1
+            for jid, mode in self.job_mode.items()
+            if mode == "waiting" and jid not in self.resume_pending
+        )
 
     def _active_total(self) -> int:
         # job_specs contains all queued, running and waiting jobs.
@@ -950,7 +1136,12 @@ class SchedulerWorkflow:
         self.completed_total += 1
         self._since_rollover += 1
         await self._run_scheduler_activity(
-            record_status, job_id, models.JobState.CANCELLED.value, "cancelled during dispatch", "", _now().isoformat(),
+            record_status,
+            job_id,
+            models.JobState.CANCELLED.value,
+            "cancelled during dispatch",
+            "",
+            _now().isoformat(),
         )
         self._forget(job_id)
 
@@ -963,8 +1154,10 @@ class SchedulerWorkflow:
         # (never read mutable env inside the workflow). The child uses it as its
         # own creation-time config snapshot (restart-immune).
         await workflow.start_child_workflow(
-            ResearchJobWorkflow, args=[spec, self.wcfg],
-            id=job_id, task_queue=self.task_queue,
+            ResearchJobWorkflow,
+            args=[spec, self.wcfg],
+            id=job_id,
+            task_queue=self.task_queue,
             # ABANDON: children are durable and report back via job_done/job_waiting,
             # so the scheduler's continue_as_new (which closes the old run) must NOT
             # terminate in-flight jobs (the default is TERMINATE).
@@ -977,15 +1170,20 @@ class SchedulerWorkflow:
         # Replay signals buffered while the state was being restored.
         self._ready = True
         await self._drain_deferred()
+        await self._expire_queued()
         await self._dispatch()
         while True:
             deadline = self._next_queued_deadline()
-            timeout = max(0.0, (deadline - _now()).total_seconds()
-                          ) if deadline else None
+            timeout = (
+                max(0.0, (deadline - _now()).total_seconds()) if deadline else None
+            )
             try:
                 await workflow.wait_condition(
                     lambda: (
                         self._dispatchable()
+                        # A full pool can receive its first or an earlier deadline.
+                        # Re-arm the timer even when no slot became available.
+                        or self._next_queued_deadline() != deadline
                         # Roll over after a batch even under sustained load.
                         or self._since_rollover >= self.ROLLOVER_AFTER
                     ),
@@ -998,7 +1196,8 @@ class SchedulerWorkflow:
             await self._dispatch()
             # In-flight children survive continue_as_new via ABANDON.
             if self._since_rollover >= self.ROLLOVER_AFTER:
-                self._rollover()  # never returns; continue_as_new starts a fresh run
+                await workflow.wait_condition(workflow.all_handlers_finished)
+                self._rollover()
 
     def _rollover(self) -> None:
         # Bound scheduler history via continue_as_new, preserving queue, active
@@ -1020,7 +1219,9 @@ class SchedulerWorkflow:
             "workflow_config": dataclasses.asdict(self.wcfg),
             "task_queue": self.task_queue,
             "pending": {u: list(q) for u, q in self.pending.items()},
-            "job_specs": {jid: dataclasses.asdict(spec) for jid, spec in self.job_specs.items()},
+            "job_specs": {
+                jid: dataclasses.asdict(spec) for jid, spec in self.job_specs.items()
+            },
             "job_user": dict(self.job_user),
             "job_mode": dict(self.job_mode),
             "resume_pending": {jid: iso(dt) for jid, dt in self.resume_pending.items()},
@@ -1032,7 +1233,9 @@ class SchedulerWorkflow:
             "rejected_total": self.rejected_total,
             "completed_total": self.completed_total,
             "enqueued_at": {jid: iso(dt) for jid, dt in self.enqueued_at.items()},
-            "deadline_by_job": {jid: iso(dt) for jid, dt in self.deadline_by_job.items()},
+            "deadline_by_job": {
+                jid: iso(dt) for jid, dt in self.deadline_by_job.items()
+            },
             "cancel_requested": dict(self.cancel_requested),
             "admission": dict(self.admission),
             "rejected_ids": dict(self.rejected_ids),
@@ -1047,16 +1250,23 @@ class SchedulerWorkflow:
         self.max_concurrency = snap.get("max_concurrency", 0)
         self.max_per_user = snap.get("max_per_user", 0)
         self.queue_limit = snap.get("queue_limit", 0)
-        self.wcfg = models.as_obj(snap.get("workflow_config"), models.WorkflowConfig) if snap.get(
-            "workflow_config") else models.WorkflowConfig()
+        self.wcfg = (
+            models.as_obj(snap.get("workflow_config"), models.WorkflowConfig)
+            if snap.get("workflow_config")
+            else models.WorkflowConfig()
+        )
         self.task_queue = snap.get("task_queue", "")
         self.pending = {u: list(q) for u, q in snap.get("pending", {}).items()}
-        self.job_specs = {jid: models.as_obj(
-            spec, models.JobSpec) for jid, spec in snap.get("job_specs", {}).items()}
+        self.job_specs = {
+            jid: models.as_obj(spec, models.JobSpec)
+            for jid, spec in snap.get("job_specs", {}).items()
+        }
         self.job_user = dict(snap.get("job_user", {}))
         self.job_mode = dict(snap.get("job_mode", {}))
-        self.resume_pending = {jid: datetime.fromisoformat(
-            dt) for jid, dt in snap.get("resume_pending", {}).items()}
+        self.resume_pending = {
+            jid: datetime.fromisoformat(dt)
+            for jid, dt in snap.get("resume_pending", {}).items()
+        }
         self.running = set(snap.get("running", []))
         self.running_per_user = dict(snap.get("running_per_user", {}))
         self.last_user = snap.get("last_user")
@@ -1064,15 +1274,28 @@ class SchedulerWorkflow:
         self.admitted_total = snap.get("admitted_total", 0)
         self.rejected_total = snap.get("rejected_total", 0)
         self.completed_total = snap.get("completed_total", 0)
-        self.enqueued_at = {jid: datetime.fromisoformat(
-            dt) for jid, dt in snap.get("enqueued_at", {}).items()}
-        self.deadline_by_job = {jid: datetime.fromisoformat(
-            dt) for jid, dt in snap.get("deadline_by_job", {}).items()}
+        self.enqueued_at = {
+            jid: datetime.fromisoformat(dt)
+            for jid, dt in snap.get("enqueued_at", {}).items()
+        }
+        self.deadline_by_job = {
+            jid: datetime.fromisoformat(dt)
+            for jid, dt in snap.get("deadline_by_job", {}).items()
+        }
         self.cancel_requested = dict(snap.get("cancel_requested", {}))
         self.admission = dict(snap.get("admission", {}))
         self.rejected_ids = dict(snap.get("rejected_ids", {}))
         self.rollover_count = snap.get("rollover_count", 0)
         self._since_rollover = 0
+
+    async def _grant(self, jid: str) -> None:
+        try:
+            await workflow.get_external_workflow_handle(jid).signal("slot_granted", jid)
+        except Exception:
+            # A waiting child can time out or cancel while this command is in
+            # flight. Its job_done signal releases the slot exactly once.
+            if jid in self.job_specs:
+                raise
 
     async def _dispatch(self) -> None:
         # Held-slot resumes do not consume a new slot.
@@ -1082,7 +1305,7 @@ class SchedulerWorkflow:
                 self.resume_pending.pop(jid, None)
                 self.job_mode[jid] = "running"
                 self.last_user = u
-                await workflow.get_external_workflow_handle(jid).signal("slot_granted", jid)
+                await self._grant(jid)
         while True:
             chosen = self._pick_next()
             if chosen is None:
@@ -1096,7 +1319,7 @@ class SchedulerWorkflow:
                 self.running.add(jid)
                 self.running_per_user[user] = self.running_per_user.get(user, 0) + 1
                 self.job_mode[jid] = "running"
-                await workflow.get_external_workflow_handle(jid).signal("slot_granted", jid)
+                await self._grant(jid)
             else:  # new
                 # Dequeue before starting so the loop cannot select it twice.
                 self._dequeue_new(jid, user)
@@ -1127,8 +1350,9 @@ class SchedulerWorkflow:
             return None
 
         def _cands(u: str) -> list[tuple[datetime, str, str]]:
-            out = [(self._enqueued_at(jid), jid, "new")
-                   for jid in self.pending.get(u, [])]
+            out = [
+                (self._enqueued_at(jid), jid, "new") for jid in self.pending.get(u, [])
+            ]
             for jid in self.resume_pending:
                 if self.job_user.get(jid) == u and jid not in self.running:
                     out.append((self._enqueued_at(jid), jid, "resume"))
@@ -1157,10 +1381,8 @@ class SchedulerWorkflow:
             return (kind, u, jid)
 
         # Fair: round-robin across users, oldest within a user.
-        if self.last_user in users:
-            start = users.index(self.last_user) + 1
-        else:
-            start = 0
+        # Keep the cursor even when the previous tenant has drained its queue.
+        start = bisect_right(users, self.last_user) if self.last_user else 0
         ordered_users = users[start:] + users[:start]
         for u in ordered_users:
             if self.running_per_user.get(u, 0) >= self.max_per_user:

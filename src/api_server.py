@@ -1,146 +1,62 @@
+"""Local HTTP interface and durable external-event delivery."""
+
 import asyncio
 import dataclasses
 import json
+import logging
 import os
-import threading
-import time
 import uuid
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timedelta, timezone
+from weakref import WeakValueDictionary
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from fastapi.responses import JSONResponse, PlainTextResponse
 
 from . import config, metrics, models
 from .registry import JobRegistry
+from .schemas import CreateJobRequest, EventRequest
 from .temporal_client import TemporalClient
 
-app = FastAPI(title="Research Agent Harness")
-
-# App-global state, set in create_app() before the server starts serving.
-_registry: JobRegistry | None = None
-_tc: TemporalClient | None = None
-_default_deadline_s: int = 600
+logger = logging.getLogger(__name__)
 
 
-class CreateJobRequest(BaseModel):
-    model_config = ConfigDict(json_schema_extra={
-        "example": {
-            "tenant_id": "alice",
-            "idempotency_key": "review-1",
-            "request": "Evaluation methods for retrieval augmented generation",
-            "max_loop_iterations": 3,
-        }
-    })
-
-    idempotency_key: str = ""
-    tenant_id: str
-    request: str = Field(default="", max_length=4000)
-    priority: int = 0
-    job_class: str = "short"
-    deadline_seconds: int = 0  # 0 => default
-    deadline_iso: str = ""
-    max_loop_iterations: int = 3
-
-    @field_validator("tenant_id")
-    @classmethod
-    def _tenant_not_empty(cls, v: str) -> str:
-        if not v or not v.strip():
-            raise ValueError("tenant_id must not be empty")
-        return v.strip()
-
-    @field_validator("job_class")
-    @classmethod
-    def _valid_job_class(cls, v: str) -> str:
-        if v not in (models.JobClass.SHORT.value, models.JobClass.LONG.value):
-            raise ValueError("job_class must be 'short' or 'long'")
-        return v
-
-    @field_validator("max_loop_iterations")
-    @classmethod
-    def _loop_range(cls, v: int) -> int:
-        if v < 1:
-            raise ValueError("max_loop_iterations must be >= 1")
-        if v > 20:
-            raise ValueError("max_loop_iterations too large (max 20)")
-        return v
-
-    @field_validator("priority")
-    @classmethod
-    def _priority_only_zero(cls, v: int) -> int:
-        # Reject unsupported priorities instead of silently ignoring them.
-        if v != 0:
-            raise ValueError(
-                "priority must be 0 (higher-priority scheduling is not implemented; rejected rather than silently ignored)")
-        return v
-
-    @field_validator("deadline_iso")
-    @classmethod
-    def _valid_deadline(cls, v: str) -> str:
-        if not v:
-            return v
-        try:
-            dt = datetime.fromisoformat(v)
-        except ValueError:
-            raise ValueError("deadline_iso must be ISO-8601")
-        if dt.tzinfo is None:
-            raise ValueError("deadline_iso must be timezone-aware")
-        if dt <= datetime.now(timezone.utc):
-            raise ValueError("deadline_iso must be in the future")
-        return v
-
-    @field_validator("deadline_seconds")
-    @classmethod
-    def _deadline_seconds_nonneg(cls, v: int) -> int:
-        if v < 0:
-            raise ValueError("deadline_seconds must be >= 0")
-        return v
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    cfg = config.SETTINGS
+    policy = os.getenv("POLICY", "fair")
+    if policy not in {"fifo", "fair"}:
+        raise ValueError("POLICY must be fifo or fair")
+    tc = TemporalClient(
+        cfg.temporal.host,
+        cfg.temporal.namespace,
+        cfg.temporal.task_queue,
+        cfg.temporal.scheduler_workflow_id,
+        policy,
+        cfg.limits.max_concurrency,
+        cfg.limits.max_per_user,
+        cfg.limits.queue_limit,
+    )
+    await tc.connect()
+    await tc.ensure_scheduler()
+    registry = JobRegistry()
+    app.state.registry, app.state.temporal = registry, tc
+    app.state.deliveries = WeakValueDictionary()
+    # Limit outstanding signal/query pairs per API. Otherwise a simultaneous
+    # burst can starve the scheduler's own decision queries.
+    app.state.admissions = asyncio.Semaphore(8)
+    app.state.creations = WeakValueDictionary()
+    relay = asyncio.create_task(_outbox_relay(tc, registry, app.state.deliveries))
+    try:
+        yield
+    finally:
+        relay.cancel()
+        with suppress(asyncio.CancelledError):
+            await relay
+        registry.close()
 
 
-class EventRequest(BaseModel):
-    model_config = ConfigDict(json_schema_extra={
-        "example": {
-            "event_id": "approve-1",
-            "event_type": "approval",
-            "payload": {
-                "approval_id": "<pending_approval_id>",
-                "decision": "approve",
-            },
-        }
-    })
-
-    event_id: str
-    event_type: str
-    payload: dict = Field(default_factory=dict)
-
-    @field_validator("event_type")
-    @classmethod
-    def _valid_event_type(cls, v: str) -> str:
-        allowed = {models.EventType.APPROVAL.value,
-                   models.EventType.CANCEL.value, models.EventType.TEST_EVENT.value}
-        if v not in allowed:
-            raise ValueError(f"event_type must be one of {sorted(allowed)}")
-        return v
-
-    @model_validator(mode="after")
-    def _valid_approval_payload(self):
-        if self.event_type == models.EventType.APPROVAL.value:
-            if self.payload.get("decision") not in ("approve", "reject"):
-                raise ValueError("approval decision must be 'approve' or 'reject'")
-            if not self.payload.get("approval_id"):
-                raise ValueError("approval requires approval_id")
-        return self
-
-
-def create_app(registry: JobRegistry, tc: TemporalClient, default_deadline_s: int):
-    global _registry, _tc, _default_deadline_s
-    _registry, _tc, _default_deadline_s = registry, tc, default_deadline_s
-    return app
-
-
-def _require_app():
-    assert _registry is not None and _tc is not None, "app not configured (create_app not called)"
-    return _registry, _tc
+app = FastAPI(title="Research Agent Harness", lifespan=lifespan)
 
 
 def _now_iso() -> str:
@@ -151,137 +67,153 @@ def _spec_from_row(row: dict) -> models.JobSpec:
     if row.get("spec_json"):
         return models.as_obj(json.loads(row["spec_json"]), models.JobSpec)
     return models.JobSpec(
-        job_id=row["job_id"], tenant_id=row["tenant_id"], job_class=row["job_class"],
-        priority=row["priority"], deadline_iso=row["deadline_iso"],
+        job_id=row["job_id"],
+        tenant_id=row["tenant_id"],
+        job_class=row["job_class"],
+        priority=row["priority"],
+        deadline_iso=row["deadline_iso"],
         created_iso=row["created_iso"],
     )
 
 
 # Replayed requests must not restart terminal or rejected jobs.
 _TERMINAL_OR_REJECTED = {s.value for s in models.TERMINAL_STATES} | {
-    models.REJECTED_STATE}
+    models.REJECTED_STATE
+}
 
 
 def _payload_matches(spec: models.JobSpec, req: CreateJobRequest) -> bool:
     """Return whether an idempotent retry has the original payload."""
-    if spec.tenant_id != req.tenant_id:
-        return False
-    if spec.request != req.request:
-        return False
-    if spec.priority != req.priority:
-        return False
-    if spec.job_class != req.job_class:
-        return False
-    if spec.max_loop_iterations != req.max_loop_iterations:
-        return False
-    if spec.deadline_seconds != req.deadline_seconds:
-        return False
-    if req.deadline_iso and spec.deadline_iso and spec.deadline_iso != req.deadline_iso:
-        return False
-    return True
+    requested = spec.requested_deadline_iso
+    if requested is None:  # Existing rows written before this field was added.
+        requested = spec.deadline_iso if req.deadline_iso else ""
+    return (
+        spec.tenant_id == req.tenant_id
+        and spec.request == req.request
+        and spec.priority == req.priority
+        and spec.job_class == req.job_class
+        and spec.max_loop_iterations == req.max_loop_iterations
+        and spec.deadline_seconds == req.deadline_seconds
+        and requested == req.deadline_iso
+    )
 
 
-@app.post("/jobs")
-async def create_job(req: CreateJobRequest):
-    _require_app()
-    key = req.idempotency_key or str(uuid.uuid4())
-    existing = _registry.get_by_idempotency_key(key)
-    if existing:
-        # One idempotency key identifies one payload and job.
-        spec = _spec_from_row(existing)
-        if not _payload_matches(spec, req):
-            # Same key but a different payload: reject, never create a second job.
-            raise HTTPException(
-                409, "idempotency_key already used with a different payload")
-        if existing["status"] in _TERMINAL_OR_REJECTED:
-            # A terminal or rejected job must NEVER be re-run by a repeat POST.
-            # Return the existing (terminal) job without touching the scheduler.
-            return JSONResponse(status_code=200, content={
-                "job_id": existing["job_id"], "state": existing["status"],
-                "idempotent_replay": True, "terminal": True,
-            })
-        # Active, non-terminal job (possibly a crash between the SQLite insert and
-        # the scheduler submit): re-submit idempotently to recover.
-        try:
-            await _tc.submit_job(spec)
-        except Exception as e:
-            raise HTTPException(503, f"scheduler unavailable: {e}")
-        # Use the scheduler's durable admission result, not the registry projection.
-        adm = await _tc.get_admission(existing["job_id"])
-        if adm == "rejected":
-            return JSONResponse(status_code=429, content={
-                "job_id": existing["job_id"], "state": models.REJECTED_STATE, "admitted": False,
-                "idempotent_replay": True, "admission": "rejected",
-            })
-        return JSONResponse(status_code=200, content={
-            "job_id": existing["job_id"], "state": existing["status"],
-            "idempotent_replay": True, "admission": adm,
-        })
-
-    # Wait for the scheduler's durable admission decision.
-    job_id = "job-" + uuid.uuid4().hex[:12]
-    created = _now_iso()
+def _new_spec(req: CreateJobRequest) -> models.JobSpec:
+    now = datetime.now(timezone.utc)
     if req.deadline_iso:
-        deadline_iso = req.deadline_iso
+        deadline = req.deadline_iso
+        if datetime.fromisoformat(deadline) <= now:
+            raise HTTPException(422, "deadline_iso must be in the future")
     else:
-        ds = req.deadline_seconds or _default_deadline_s
-        deadline_iso = (datetime.now(timezone.utc) + timedelta(seconds=ds)).isoformat()
+        seconds = (
+            req.deadline_seconds or config.SETTINGS.limits.default_deadline_seconds
+        )
+        deadline = (now + timedelta(seconds=seconds)).isoformat()
 
-    spec = models.JobSpec(
-        job_id=job_id,
+    return models.JobSpec(
+        job_id="job-" + uuid.uuid4().hex,
         tenant_id=req.tenant_id,
         request=req.request,
         priority=req.priority,
         job_class=req.job_class,
-        deadline_iso=deadline_iso,
+        deadline_iso=deadline,
+        created_iso=now.isoformat(),
         deadline_seconds=req.deadline_seconds,
+        requested_deadline_iso=req.deadline_iso,
         max_loop_iterations=req.max_loop_iterations,
-        created_iso=created,
     )
-    job_id, inserted, winner_row = _registry.create_or_get(
-        key, dataclasses.asdict(spec))
-    if not inserted:
-        # Another request won the insert; compare against its canonical payload.
-        spec = _spec_from_row(winner_row)
+
+
+@app.post("/jobs", status_code=202, responses={200: {}, 409: {}, 429: {}, 503: {}})
+async def create_job(req: CreateJobRequest):
+    """Submit once per key. A retry resolves interrupted admission."""
+    key = req.idempotency_key or str(uuid.uuid4())
+    async with app.state.creations.setdefault(key, asyncio.Lock()):
+        async with app.state.admissions:
+            return await _admit(req, key)
+
+
+def _replay(row: dict) -> JSONResponse:
+    return JSONResponse(
+        content={
+            "job_id": row["job_id"],
+            "state": row["status"],
+            "idempotent_replay": True,
+            "terminal": True,
+        }
+    )
+
+
+async def _admit(req: CreateJobRequest, key: str) -> JSONResponse:
+    registry, tc = app.state.registry, app.state.temporal
+    existing = registry.get_by_idempotency_key(key)
+    if existing is None:
+        spec = _new_spec(req)
+        _, _, existing = registry.create_or_get(key, dataclasses.asdict(spec))
+    if existing:
+        spec = _spec_from_row(existing)
         if not _payload_matches(spec, req):
             raise HTTPException(
-                409, "idempotency_key already used with a different payload")
-        if winner_row["status"] in _TERMINAL_OR_REJECTED:
-            return JSONResponse(status_code=200, content={
-                "job_id": winner_row["job_id"], "state": winner_row["status"],
-                "idempotent_replay": True, "terminal": True,
-            })
+                409, "idempotency_key already used with a different payload"
+            )
+        if existing["status"] in _TERMINAL_OR_REJECTED:
+            return _replay(existing)
+    job_id = spec.job_id
     try:
-        await _tc.submit_job(spec)
-    except Exception as e:
-        # Job persisted but not submitted. Return 503 so the caller retries the
-        # idempotent POST; the replay path re-submits and recovers.
-        raise HTTPException(503, f"scheduler unavailable: {e}")
-    admission = await _await_admission(job_id)
+        async with asyncio.timeout(12):
+            admission = await tc.get_admission(job_id) if existing else "pending"
+            if admission == "pending":
+                current = registry.get(job_id)
+                if current["status"] in _TERMINAL_OR_REJECTED:
+                    return _replay(current)
+                await tc.submit_job(spec)
+                admission = await _await_admission(tc, registry, job_id)
+    except Exception:
+        logger.exception("Admission unavailable for job %s", job_id)
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": "Retry with the same idempotency_key",
+                "job_id": job_id,
+                "idempotency_key": key,
+            },
+        )
     if admission == "rejected":
-        _registry.update_status(
-            job_id, models.REJECTED_STATE, "queue limit exceeded")
-        return JSONResponse(status_code=429, content={
-            "error": "queue_limit_exceeded", "job_id": job_id, "admitted": False,
-        })
-    if admission == "pending":
-        # No durable admission decision within the timeout: the scheduler is
-        # overloaded. This is NOT acceptance (and not rejection), so return 503 and
-        # let the caller retry the idempotent POST, which re-submits and recovers.
-        raise HTTPException(
-            503, "scheduler admission decision timed out; retry idempotently")
-    return JSONResponse(status_code=202, content={"job_id": job_id, "state": "QUEUED", "idempotency_key": key})
+        registry.update_status(job_id, models.REJECTED_STATE, "queue limit exceeded")
+        return JSONResponse(
+            status_code=429,
+            content={
+                "error": "queue_limit_exceeded",
+                "job_id": job_id,
+                "admitted": False,
+                "state": models.REJECTED_STATE,
+                "idempotent_replay": bool(existing),
+            },
+        )
+    return JSONResponse(
+        status_code=200 if existing else 202,
+        content={
+            "job_id": job_id,
+            "state": registry.get(job_id)["status"],
+            "idempotency_key": key,
+            "admission": admission,
+            "idempotent_replay": bool(existing),
+        },
+    )
 
 
-async def _await_admission(job_id: str, timeout_s: float = 4.0) -> str:
-    loop = asyncio.get_event_loop()
-    dl = loop.time() + timeout_s
-    while loop.time() < dl:
-        adm = await _tc.get_admission(job_id)
-        if adm in ("admitted", "rejected"):
-            return adm
+async def _await_admission(
+    tc: TemporalClient, registry: JobRegistry, job_id: str
+) -> str:
+    while True:
+        admission = await tc.get_admission(job_id)
+        if admission != "pending":
+            return admission
+        # The scheduler forgets a job after recording its terminal projection.
+        state = registry.get(job_id)["status"]
+        if state in _TERMINAL_OR_REJECTED:
+            return "rejected" if state == models.REJECTED_STATE else "admitted"
         await asyncio.sleep(0.05)
-    return "pending"  # scheduler overloaded: neither accepted nor rejected
 
 
 def _merge_status(status: dict, row: dict) -> dict:
@@ -298,134 +230,129 @@ def _merge_status(status: dict, row: dict) -> dict:
 
 @app.get("/jobs/{job_id}")
 async def get_job(job_id: str):
-    _require_app()
-    row = _registry.get(job_id)
-    status = await _tc.get_job_status(job_id)
-    if status:
-        return _merge_status(status, row) if row else status
+    row = app.state.registry.get(job_id)
     if not row:
         raise HTTPException(404, "job not found")
-    return _row_to_status(row)
+    if row["status"] == models.REJECTED_STATE:
+        return _row_to_status(row)
+    status = await app.state.temporal.get_job_status(job_id)
+    return _merge_status(status, row) if status else _row_to_status(row)
+
+
+@app.get("/jobs/{job_id}/report", response_class=PlainTextResponse)
+async def read_report(job_id: str):
+    """Read the exact Markdown draft, or the committed copy after publication."""
+    row = app.state.registry.get(job_id)
+    if not row:
+        raise HTTPException(404, "job not found")
+    content = app.state.registry.get_publication(job_id)
+    if content is None and row["status"] in {
+        models.JobState.RUNNING,
+        models.JobState.WAITING_EVENT,
+    }:
+        content = await app.state.temporal.get_report(job_id)
+    if not content:
+        raise HTTPException(409, "no draft or publication available")
+    return content
 
 
 @app.get("/jobs")
 async def list_jobs():
-    _require_app()
-    return _registry.list_all()
-
-
-async def _awaiting_approval(job_id: str) -> bool:
-    """Authoritative workflow check: is the job currently awaiting an approval?
-    Used to stamp an approval with its submission-time eligibility so a premature
-    approval (submitted before WAITING_EVENT) is never accepted later, even if an
-    outbox relay delivers it after the job reached WAITING_EVENT. Queries the
-    workflow (not the lagging registry projection) to avoid rejecting a valid
-    on-time approval during the RUNNING->WAITING_EVENT projection window."""
-    try:
-        st = await _tc.get_job_status(job_id)
-        return bool(st and st.get("pending_approval_id"))
-    except Exception:
-        # Workflow not running yet -> it cannot be awaiting an approval.
-        return False
+    return app.state.registry.list_all()
 
 
 @app.post("/jobs/{job_id}/events")
 async def submit_event(job_id: str, req: EventRequest):
-    _require_app()
+    # Coalesce simultaneous HTTP attempts. SQLite and the workflow remain the
+    # durable guards across process crashes or multiple API instances.
+    async with app.state.deliveries.setdefault(req.event_id, asyncio.Lock()):
+        return await _register_and_deliver(job_id, req)
+
+
+async def _register_and_deliver(job_id: str, req: EventRequest):
+    registry, tc = app.state.registry, app.state.temporal
     event = models.ExternalEvent(
-        event_id=req.event_id or str(uuid.uuid4()),
+        event_id=req.event_id,
         job_id=job_id,
         event_type=req.event_type,
         payload=req.payload,
         received_iso=_now_iso(),
     )
-    if event.event_type == models.EventType.APPROVAL.value:
-        # Stamp submission-time eligibility so a premature approval stays inert even
-        # if its delivery is deferred via the outbox (crash / Temporal unavailability).
-        event.awaiting_approval = await _awaiting_approval(job_id)
-    row = _registry.get(job_id)
+    row = registry.get(job_id)
     if row is None:
         raise HTTPException(404, "job not found")
     state = row["status"]
+    if event.event_type == models.EventType.APPROVAL.value:
+        # Capture eligibility once. During a worker outage prefer the durable
+        # waiting projection to guessing that a genuine approval was premature.
+        event.awaiting_approval = state == models.JobState.WAITING_EVENT
+        if state == models.JobState.RUNNING:
+            status = await tc.get_job_status(job_id)
+            event.awaiting_approval = bool(status and status.get("awaiting_approval"))
     tenant = row["tenant_id"]
 
     # Registration serializes conflicts before signaling the workflow.
-    status, delivery_id, prev_outcome, eff_awaiting = _registry.register_event(
-        event.event_id, job_id, event.event_type, req.payload, event.received_iso,
+    status, delivery_id, prev_outcome, eff_awaiting = registry.register_event(
+        event.event_id,
+        job_id,
+        event.event_type,
+        req.payload,
+        event.received_iso,
         event.awaiting_approval,
     )
-    # Reuse submission-time approval eligibility on every redelivery.
     event.awaiting_approval = eff_awaiting
-    if status in ("conflict_cross_job", "conflict_envelope_mismatch"):
-        _structured_event(status, event, tenant, state)
-        return JSONResponse(status_code=409, content={
-            "job_id": job_id, "event_id": event.event_id, "outcome": status, "state": state,
-        })
-    if status == "redelivery" and prev_outcome != "delivering":
-        # Confirmed event IDs are deduplicated without signaling again.
-        _registry.update_delivery_outcome(delivery_id, "deduplicated")
-        _structured_event("deduplicated", event, tenant, state)
-        return {"job_id": job_id, "event_id": event.event_id, "outcome": "deduplicated", "state": state}
-    # Complete a new or previously unconfirmed delivery.
-
-    if state in models.TERMINAL_STATES:
-        _registry.update_delivery_outcome(delivery_id, "ignored_terminal")
-        _structured_event("ignored_terminal", event, tenant, state)
-        return {"job_id": job_id, "event_id": event.event_id, "outcome": "ignored_terminal", "state": state}
-
-    # The outbox row exists before the Temporal signal and is refined afterward.
-
-    if req.event_type == models.EventType.CANCEL.value:
-        # Notify both scheduler and child to cover queued and running states.
+    code = 200
+    if status.startswith("conflict"):
+        outcome, code = status, 409
+    elif status == "redelivery" and prev_outcome != "delivering":
+        outcome = "deduplicated"
+    elif state in _TERMINAL_OR_REJECTED:
+        outcome = "ignored_terminal"
+    elif (
+        state == models.JobState.QUEUED and event.event_type != models.EventType.CANCEL
+    ):
+        outcome, code = "invalid_state_queued", 409
+    else:
         try:
-            await _tc.cancel_queued(job_id)
-        except Exception as e:
-            raise HTTPException(503, f"scheduler unavailable: {e}")
-        try:
-            delivered = await _tc.try_signal(job_id, event)
-        except Exception as e:
-            raise HTTPException(503, f"temporal unavailable: {e}")
-        if delivered:
-            # Prefer the workflow's confirmed classification.
-            outcome = await _confirm_event(job_id, event.event_id) or "cancel_requested"
-        else:
-            outcome = "cancelled_while_queued"
-        _registry.update_delivery_outcome(delivery_id, outcome)
-        _structured_event(outcome, event, tenant, state)
-        return {"job_id": job_id, "event_id": event.event_id, "outcome": outcome, "state": state}
+            outcome = await _deliver(tc, event)
+        except Exception as exc:
+            logger.exception("Outbox pending for %s", event.event_id)
+            raise HTTPException(
+                503, "Delivery pending. Retry with the same event_id"
+            ) from exc
+        if outcome is None:
+            outcome, code = "not_delivered", 409
 
-    # approval / test event
-    if state == models.JobState.QUEUED.value:
-        _registry.update_delivery_outcome(delivery_id, "invalid_state_queued")
-        _structured_event("invalid_state", event, tenant, state)
-        return JSONResponse(status_code=409, content={
-            "job_id": job_id, "event_id": event.event_id, "outcome": "invalid_state",
-            "reason": "job_queued", "state": state,
-        })
-    try:
-        delivered = await _tc.try_signal(job_id, event)
-    except Exception as e:
-        raise HTTPException(503, f"temporal unavailable: {e}")
-    if not delivered:
-        # registry said RUNNING/WAITING but the workflow is not started yet (race);
-        # the job is effectively still queued.
-        _registry.update_delivery_outcome(delivery_id, "not_delivered")
-        _structured_event("not_delivered", event, tenant, state)
-        return JSONResponse(status_code=409, content={
-            "job_id": job_id, "event_id": event.event_id, "outcome": "not_delivered", "state": state,
-        })
-    # Record what the workflow did, not merely that the signal was sent.
-    outcome = await _confirm_event(job_id, event.event_id) or "delivered"
-    _registry.update_delivery_outcome(delivery_id, outcome)
+    if delivery_id is not None:
+        registry.update_delivery_outcome(delivery_id, outcome)
     _structured_event(outcome, event, tenant, state)
-    return {"job_id": job_id, "event_id": event.event_id, "outcome": outcome, "state": state}
+    body = {
+        "job_id": job_id,
+        "event_id": event.event_id,
+        "outcome": outcome,
+        "state": state,
+    }
+    if outcome == "invalid_state_queued":
+        body.update(outcome="invalid_state", reason="job_queued")
+    return JSONResponse(status_code=code, content=body)
 
 
-async def _confirm_event(job_id: str, event_id: str, tc: TemporalClient | None = None,
-                         timeout_s: float = 1.5):
+async def _deliver(tc: TemporalClient, event: models.ExternalEvent) -> str | None:
+    """A signal acknowledged by Temporal is durable even before execution."""
+    cancelling = event.event_type == models.EventType.CANCEL
+    if cancelling:
+        await tc.cancel_queued(event.job_id)
+    if not await tc.try_signal(event.job_id, event):
+        return "cancelled_while_queued" if cancelling else None
+    outcome = await _confirm_event(event.job_id, event.event_id, tc)
+    return outcome or ("cancel_requested" if cancelling else "delivered")
+
+
+async def _confirm_event(
+    job_id: str, event_id: str, tc: TemporalClient, timeout_s: float = 1.5
+):
     """Poll the workflow's recorded processing result for an event. Returns the
     confirmed outcome string, or None if the workflow has not reported it yet."""
-    tc = tc or _tc
     loop = asyncio.get_event_loop()
     dl = loop.time() + timeout_s
     while loop.time() < dl:
@@ -436,12 +363,18 @@ async def _confirm_event(job_id: str, event_id: str, tc: TemporalClient | None =
     return None
 
 
-def _structured_event(outcome: str, event: models.ExternalEvent, tenant: str, state_before: str) -> None:
+def _structured_event(
+    outcome: str, event: models.ExternalEvent, tenant: str, state_before: str
+) -> None:
     metrics.structured_log(
-        kind="event", event_id=event.event_id, job_id=event.job_id, tenant_id=tenant,
-        event_type=event.event_type, approval_id=(
-            event.payload or {}).get("approval_id"),
-        outcome=outcome, state_before=state_before,
+        kind="event",
+        event_id=event.event_id,
+        job_id=event.job_id,
+        tenant_id=tenant,
+        event_type=event.event_type,
+        approval_id=(event.payload or {}).get("approval_id"),
+        outcome=outcome,
+        state_before=state_before,
     )
 
 
@@ -449,15 +382,17 @@ def _structured_event(outcome: str, event: models.ExternalEvent, tenant: str, st
 async def cancel_job(job_id: str):
     return await submit_event(
         job_id,
-        EventRequest(event_id="cancel-" + uuid.uuid4().hex,
-                     event_type=models.EventType.CANCEL.value, payload={}),
+        EventRequest(
+            event_id="cancel-" + uuid.uuid4().hex,
+            event_type=models.EventType.CANCEL.value,
+            payload={},
+        ),
     )
 
 
 @app.get("/load")
 async def load():
-    _require_app()
-    snap = await _tc.scheduler_load()
+    snap = await app.state.temporal.scheduler_load()
     if snap is None:
         raise HTTPException(404, "scheduler not running")
     return snap
@@ -478,120 +413,59 @@ def _row_to_status(row: dict) -> dict:
     }
 
 
-async def _relay_once(tc: TemporalClient, registry: JobRegistry) -> bool:
+async def _relay_once(
+    tc: TemporalClient, registry: JobRegistry, deliveries=None
+) -> bool:
     """Attempt each pending outbox delivery once; report whether any progressed."""
     progressed = False
     for d in registry.pending_deliveries():
+        if deliveries is not None and d["event_id"] in deliveries:
+            continue
         ev = models.ExternalEvent(
-            event_id=d["event_id"], job_id=d["job_id"], event_type=d["event_type"],
+            event_id=d["event_id"],
+            job_id=d["job_id"],
+            event_type=d["event_type"],
             payload=json.loads(d["payload"]) if d.get("payload") else {},
             received_iso=d["received_iso"],
-            awaiting_approval=None if d.get("awaiting_approval") is None
+            awaiting_approval=None
+            if d.get("awaiting_approval") is None
             else bool(d["awaiting_approval"]),
         )
         row = registry.get(d["job_id"])
-        if row is None or row["status"] in {s.value for s in models.TERMINAL_STATES}:
+        if row is None or row["status"] in _TERMINAL_OR_REJECTED:
             registry.update_delivery_outcome(d["id"], "ignored_terminal")
             progressed = True
             continue
-        if ev.event_type == models.EventType.CANCEL.value:
-            try:
-                await tc.cancel_queued(d["job_id"])
-            except Exception:
-                continue  # scheduler/temporal down -> keep delivering, retry later
         try:
-            delivered = await tc.try_signal(d["job_id"], ev)
+            outcome = await _deliver(tc, ev)
         except Exception:
-            continue  # Temporal down -> keep delivering, retry later
-        if not delivered:
-            # Leave it pending until the workflow is running.
+            logger.warning("Retrying event %s later", ev.event_id, exc_info=True)
             continue
-        outcome = await _confirm_event(
-            d["job_id"], d["event_id"], tc=tc) or "delivered"
+        if outcome is None:
+            continue
         registry.update_delivery_outcome(d["id"], outcome)
         progressed = True
     return progressed
 
 
-def _replay_outbox() -> None:
-    """Startup outbox drain: deliver any event left in the outbox by a crash (before
-    the signal, or after the signal but before the result was saved). A startup
-    failure is non-fatal — the background relay keeps retrying with backoff."""
-    try:
-        asyncio.run(_relay_once(_tc, _registry))
-    except Exception:
-        pass
-
-
-def _scheduler_config() -> tuple[str, int, int, int]:
-    """Scheduling policy and limits are read once by the API process and captured as
-    durable scheduler input (the scheduler never reads mutable environment)."""
-    limits = config.SETTINGS.limits
-    return (
-        os.environ.get("POLICY", "fifo"),
-        int(os.environ.get("MAX_CONCURRENCY", str(limits.max_concurrency))),
-        int(os.environ.get("MAX_PER_USER", str(limits.max_per_user))),
-        int(os.environ.get("QUEUE_LIMIT", str(limits.queue_limit))),
-    )
-
-
-def _start_outbox_relay() -> None:
-    """Retry pending outbox deliveries with bounded backoff."""
-    policy, mc, mpu, ql = _scheduler_config()
-    cfg = config.SETTINGS
-
-    def _run():
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        tc = None
-        backoff = 1.0
-        while True:
+async def _outbox_relay(tc: TemporalClient, registry: JobRegistry, deliveries) -> None:
+    """One event loop owns the SDK client, HTTP requests and relay."""
+    backoff = 1
+    while True:
+        try:
+            progressed = await _relay_once(tc, registry, deliveries)
+        except Exception:
+            logger.exception("Outbox iteration failed")
             progressed = False
-            if tc is None:
-                try:
-                    tc = loop.run_until_complete(TemporalClient(
-                        cfg.temporal.host, cfg.temporal.namespace,
-                        cfg.temporal.task_queue, cfg.temporal.scheduler_workflow_id,
-                        policy, mc, mpu, ql,
-                    ).connect())
-                except Exception:
-                    tc = None  # Temporal down -> reconnect on the next iteration
-            if tc is not None:
-                try:
-                    progressed = loop.run_until_complete(
-                        _relay_once(tc, _registry))
-                except Exception:
-                    progressed = False
-                    tc = None  # stale connection -> reconnect on the next iteration
-            backoff = 1.0 if progressed else min(backoff * 2, 10.0)  # bounded backoff
-            time.sleep(backoff)
-
-    threading.Thread(target=_run, daemon=True, name="outbox-relay").start()
-
-
-def run_api(port: int = 8000) -> None:
-    import uvicorn
-
-    cfg = config.SETTINGS
-    registry = JobRegistry()
-    policy, mc, mpu, ql = _scheduler_config()
-    tc = TemporalClient(
-        cfg.temporal.host, cfg.temporal.namespace, cfg.temporal.task_queue,
-        cfg.temporal.scheduler_workflow_id, policy, mc, mpu, ql,
-    )
-
-    async def _bootstrap():
-        await tc.connect()
-        await tc.ensure_scheduler()
-
-    asyncio.run(_bootstrap())
-    create_app(registry, tc, cfg.limits.default_deadline_seconds)
-    _replay_outbox()  # deliver any event left in the outbox by a crash
-    _start_outbox_relay()  # background relay: auto-deliver pending events (bounded backoff)
-    # Loopback by default; containers bind 0.0.0.0 so the published port works.
-    host = os.environ.get("HARNESS_API_HOST", "127.0.0.1")
-    uvicorn.run(app, host=host, port=port)
+        backoff = 1 if progressed else min(5, backoff * 2)
+        await asyncio.sleep(backoff)
 
 
 if __name__ == "__main__":
-    run_api(port=int(os.environ.get("HARNESS_API_PORT", config.SETTINGS.api_port)))
+    import uvicorn
+
+    uvicorn.run(
+        app,
+        host=os.getenv("HARNESS_API_HOST", "127.0.0.1"),
+        port=config.SETTINGS.api_port,
+    )

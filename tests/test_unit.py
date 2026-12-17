@@ -1,8 +1,7 @@
 import asyncio
 import math
 
-from src import metrics, models
-from src import workflows
+from src import metrics, models, workflows
 
 
 def test_swagger_request_examples_match_readme():
@@ -29,12 +28,30 @@ def test_swagger_request_examples_match_readme():
 
 def test_metrics_compute():
     jobs = [
-        {"tenant_id": "a", "job_class": "short", "created_iso": "2026-01-01T00:00:00+00:00",
-         "started_iso": "2026-01-01T00:00:01+00:00", "completed_iso": "2026-01-01T00:00:02+00:00", "status": "SUCCEEDED"},
-        {"tenant_id": "b", "job_class": "short", "created_iso": "2026-01-01T00:00:00+00:00",
-         "started_iso": "2026-01-01T00:00:03+00:00", "completed_iso": "2026-01-01T00:00:05+00:00", "status": "SUCCEEDED"},
-        {"tenant_id": "a", "job_class": "long", "created_iso": "2026-01-01T00:00:00+00:00",
-            "started_iso": "", "completed_iso": "", "status": "REJECTED"},
+        {
+            "tenant_id": "a",
+            "job_class": "short",
+            "created_iso": "2026-01-01T00:00:00+00:00",
+            "started_iso": "2026-01-01T00:00:01+00:00",
+            "completed_iso": "2026-01-01T00:00:02+00:00",
+            "status": "SUCCEEDED",
+        },
+        {
+            "tenant_id": "b",
+            "job_class": "short",
+            "created_iso": "2026-01-01T00:00:00+00:00",
+            "started_iso": "2026-01-01T00:00:03+00:00",
+            "completed_iso": "2026-01-01T00:00:05+00:00",
+            "status": "SUCCEEDED",
+        },
+        {
+            "tenant_id": "a",
+            "job_class": "long",
+            "created_iso": "2026-01-01T00:00:00+00:00",
+            "started_iso": "",
+            "completed_iso": "",
+            "status": "REJECTED",
+        },
     ]
     m = metrics.compute_metrics(jobs)
     assert m["overall"]["n"] == 3
@@ -72,15 +89,17 @@ def test_registry_event_dedup_global_and_consistency(tmp_path):
     d2 = reg.log_event("E1", "job1", "approval", {"a": 1}, iso, "deduplicated")
     assert d1 != d2
     ev = reg.get_events("job1")
-    assert len([e for e in ev if e["event_id"] == "E1"]) == 1          # one dedup row
+    assert len([e for e in ev if e["event_id"] == "E1"]) == 1  # one dedup row
     assert [e for e in ev if e["event_id"] == "E1"][0]["delivery_count"] == 2
-    assert len([r for r in reg.get_event_deliveries(
-        "job1") if r["event_id"] == "E1"]) == 2
+    assert (
+        len([r for r in reg.get_event_deliveries("job1") if r["event_id"] == "E1"]) == 2
+    )
     # dedup table and delivery log are consistent after update_delivery_outcome
     reg.update_delivery_outcome(d1, "approved")
     reg.update_delivery_outcome(d2, "deduplicated")
-    outs = [r["outcome"]
-            for r in reg.get_event_deliveries("job1") if r["event_id"] == "E1"]
+    outs = [
+        r["outcome"] for r in reg.get_event_deliveries("job1") if r["event_id"] == "E1"
+    ]
     assert outs == ["approved", "deduplicated"]
     # count_redeliveries reflects the one redelivery
     assert reg.count_redeliveries() == 1
@@ -112,8 +131,9 @@ def test_register_event_atomic_conflict_and_dedup(tmp_path):
     ev = reg.get_events("job1")
     assert len([e for e in ev if e["event_id"] == "E1"]) == 1
     assert [e for e in ev if e["event_id"] == "E1"][0]["delivery_count"] == 2
-    assert len([r for r in reg.get_event_deliveries(
-        "job1") if r["event_id"] == "E1"]) == 2
+    assert (
+        len([r for r in reg.get_event_deliveries("job1") if r["event_id"] == "E1"]) == 2
+    )
 
 
 def test_register_event_atomic_concurrent_same_event_id(tmp_path):
@@ -129,6 +149,7 @@ def test_register_event_atomic_concurrent_same_event_id(tmp_path):
 
     def worker(i):
         results.append(reg.register_event("CE", f"job-{i}", "approval", {"a": 1}, iso))
+
     threads = [threading.Thread(target=worker, args=(i,)) for i in range(12)]
     for t in threads:
         t.start()
@@ -154,12 +175,14 @@ def test_register_event_awaiting_approval_canonical_on_redelivery(tmp_path):
     iso = "2026-01-01T00:00:00+00:00"
     # first submission while the job is NOT awaiting -> awaiting_approval=False
     st, d1, prev, aa = reg.register_event(
-        "PA", "job1", "approval", {"a": 1}, iso, awaiting_approval=False)
+        "PA", "job1", "approval", {"a": 1}, iso, awaiting_approval=False
+    )
     assert st == "new" and aa is False
     # client retry of the SAME event_id after the job reached WAITING_EVENT: the
     # caller recomputes awaiting_approval=True, but the registry must keep False.
     st, d2, prev, aa = reg.register_event(
-        "PA", "job1", "approval", {"a": 1}, iso, awaiting_approval=True)
+        "PA", "job1", "approval", {"a": 1}, iso, awaiting_approval=True
+    )
     assert st == "redelivery" and d2 != d1 and prev == "delivering"
     assert aa is False, "canonical awaiting_approval must be preserved, not recomputed"
     # every delivery row for this event_id carries the canonical False
@@ -201,9 +224,17 @@ def test_outbox_relay_leaves_delivery_pending_on_failed_signal(tmp_path):
     from src.registry import JobRegistry
 
     reg = JobRegistry(tmp_path / "r.db")
-    reg.create_or_get("k1", {"job_id": "job1", "tenant_id": "u1", "job_class": "short",
-                             "priority": 0, "created_iso": "2026-01-01T00:00:00+00:00",
-                             "deadline_iso": ""})
+    reg.create_or_get(
+        "k1",
+        {
+            "job_id": "job1",
+            "tenant_id": "u1",
+            "job_class": "short",
+            "priority": 0,
+            "created_iso": "2026-01-01T00:00:00+00:00",
+            "deadline_iso": "",
+        },
+    )
     # job1 is not terminal
     reg.update_status("job1", m.JobState.RUNNING.value)
     reg.log_event("E1", "job1", "approval", {"a": 1}, "", "delivering")
@@ -219,7 +250,9 @@ def test_outbox_relay_leaves_delivery_pending_on_failed_signal(tmp_path):
     fake2 = _FakeTemporalClient(raises=True)
     progressed = asyncio.run(_relay_once(fake2, reg))
     assert not progressed
-    assert reg.pending_deliveries(), "delivery must remain in the outbox while Temporal is down"
+    assert reg.pending_deliveries(), (
+        "delivery must remain in the outbox while Temporal is down"
+    )
 
 
 def test_outbox_relay_delivers_and_confirms(tmp_path):
@@ -231,16 +264,26 @@ def test_outbox_relay_delivers_and_confirms(tmp_path):
     from src.registry import JobRegistry
 
     reg = JobRegistry(tmp_path / "r.db")
-    reg.create_or_get("k1", {"job_id": "job1", "tenant_id": "u1", "job_class": "short",
-                             "priority": 0, "created_iso": "2026-01-01T00:00:00+00:00",
-                             "deadline_iso": ""})
+    reg.create_or_get(
+        "k1",
+        {
+            "job_id": "job1",
+            "tenant_id": "u1",
+            "job_class": "short",
+            "priority": 0,
+            "created_iso": "2026-01-01T00:00:00+00:00",
+            "deadline_iso": "",
+        },
+    )
     reg.update_status("job1", m.JobState.WAITING_EVENT.value)
     did = reg.log_event("E1", "job1", "approval", {"a": 1}, "", "delivering")
 
     fake = _FakeTemporalClient(delivered=True, outcome="approved")
     progressed = asyncio.run(_relay_once(fake, reg))
     assert progressed
-    assert not reg.pending_deliveries(), "outbox must be empty after a confirmed delivery"
+    assert not reg.pending_deliveries(), (
+        "outbox must be empty after a confirmed delivery"
+    )
     outs = [r["outcome"] for r in reg.get_event_deliveries() if r["id"] == did]
     assert outs == ["approved"]
 
@@ -260,7 +303,7 @@ def test_max_steps_enforced():
         assert False, "expected _StepsExceeded"
     except workflows._StepsExceeded:
         pass
-    assert wf.steps_executed == 4  # the exceeding step is still counted
+    assert wf.steps_executed == 3  # refused steps never started
 
 
 def _sch():
@@ -278,7 +321,7 @@ def test_scheduler_forget_bounds_state():
         user = f"tenant-{i % 100}"
         wf.job_specs[jid] = models.JobSpec(job_id=jid, tenant_id=user)
         wf.job_user[jid] = user
-        wf.job_mode[jid] = "done"          # job completed
+        wf.job_mode[jid] = "done"  # job completed
         wf.enqueued_at[jid] = None
         wf.deadline_by_job[jid] = None
         wf.resume_pending[jid] = None
@@ -287,8 +330,8 @@ def test_scheduler_forget_bounds_state():
         wf.running.add(jid)
         wf.running_per_user[user] = wf.running_per_user.get(user, 0) + 1
         wf.admitted_total += 1
-        wf._decrement(jid)                 # job finishes running -> slot released
-        wf._forget(jid)                    # job pruned from operational state
+        wf._decrement(jid)  # job finishes running -> slot released
+        wf._forget(jid)  # job pruned from operational state
         wf.completed_total += 1
     # Operational state is fully bounded: no residue from any of the 1000 completed
     # jobs, and no zero tenant counters remain in running_per_user. Only the scalar
@@ -307,8 +350,16 @@ def test_scheduler_forget_bounds_state():
     assert wf.completed_total == 1000
     # A snapshot taken at this quiescent point carries NO historical job/tenant IDs.
     snap = wf._snapshot()
-    for key in ("job_specs", "job_user", "job_mode", "pending", "resume_pending",
-                "running", "running_per_user", "pending_ids"):
+    for key in (
+        "job_specs",
+        "job_user",
+        "job_mode",
+        "pending",
+        "resume_pending",
+        "running",
+        "running_per_user",
+        "pending_ids",
+    ):
         assert snap[key] in ({}, [], set()), f"snapshot should be empty for {key}"
 
 
@@ -336,8 +387,9 @@ def test_scheduler_snapshot_restore_roundtrip():
 
     wf = workflows.SchedulerWorkflow()
     t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    spec = models.JobSpec(job_id="j1", tenant_id="u1",
-                          job_class="short", max_loop_iterations=3)
+    spec = models.JobSpec(
+        job_id="j1", tenant_id="u1", job_class="short", max_loop_iterations=3
+    )
     wf.job_specs["j1"] = spec
     wf.job_user["j1"] = "u1"
     wf.pending["u1"] = ["j1"]
@@ -364,15 +416,22 @@ def test_scheduler_snapshot_restore_roundtrip():
     assert wf2.policy_name == "fifo"
     assert wf2.job_specs["j1"].job_id == "j1" and wf2.job_specs["j1"].tenant_id == "u1"
     assert wf2.pending == {"u1": ["j1"]} and wf2.pending_ids == {"j1"}
-    assert wf2.admitted_total == 5 and wf2.completed_total == 3 and wf2.rollover_count == 2
-    assert wf2.running == {"r1"} and wf2.running_per_user == {
-        "u2": 1} and wf2.last_user == "u1"
+    assert (
+        wf2.admitted_total == 5 and wf2.completed_total == 3 and wf2.rollover_count == 2
+    )
+    assert (
+        wf2.running == {"r1"}
+        and wf2.running_per_user == {"u2": 1}
+        and wf2.last_user == "u1"
+    )
     assert wf2.max_concurrency == 4 and wf2.max_per_user == 2
     assert wf2.resume_pending["j2"] == t0
-    assert wf2.enqueued_at["j1"] == t0 and wf2.deadline_by_job["j1"] == t0 + \
-        timedelta(hours=1)
-    assert wf2.cancel_requested == {
-        "j3": "user"} and wf2.admission == {"j1": "admitted"}
+    assert wf2.enqueued_at["j1"] == t0 and wf2.deadline_by_job["j1"] == t0 + timedelta(
+        hours=1
+    )
+    assert wf2.cancel_requested == {"j3": "user"} and wf2.admission == {
+        "j1": "admitted"
+    }
     # The durable WorkflowConfig and task queue survive a rollover (determinism).
     assert wf2.wcfg.default_deadline_seconds == 30
     assert wf2.task_queue == "research-agent"
@@ -406,10 +465,15 @@ def test_scheduler_restore_fresh_start_dict():
     """ensure_scheduler passes a fresh-state dict; _restore must handle it (empty
     operational state, no crash)."""
     wf = workflows.SchedulerWorkflow()
-    wf._restore({
-        "__scheduler_state": True, "policy": "fair",
-        "max_concurrency": 3, "max_per_user": 1, "queue_limit": 20,
-    })
+    wf._restore(
+        {
+            "__scheduler_state": True,
+            "policy": "fair",
+            "max_concurrency": 3,
+            "max_per_user": 1,
+            "queue_limit": 20,
+        }
+    )
     assert wf.policy_name == "fair" and wf.max_concurrency == 3
     assert wf.pending == {} and wf.running == set() and wf.completed_total == 0
 
@@ -438,10 +502,13 @@ def test_classify_http_error_matrix():
     assert agent.classify_http_error(_http_status_error(500)) is agent.TransientError
     assert agent.classify_http_error(_http_status_error(503)) is agent.TransientError
     # network / transport failures -> retry
-    assert agent.classify_http_error(
-        httpx.ConnectError("refused")) is agent.TransientError
-    assert agent.classify_http_error(
-        httpx.TimeoutException("timed out")) is agent.TransientError
+    assert (
+        agent.classify_http_error(httpx.ConnectError("refused")) is agent.TransientError
+    )
+    assert (
+        agent.classify_http_error(httpx.TimeoutException("timed out"))
+        is agent.TransientError
+    )
     assert agent.classify_http_error(httpx.NetworkError("down")) is agent.TransientError
 
 
@@ -450,22 +517,29 @@ def test_real_llm_error_classification_mocked(monkeypatch):
     400/401/403/404 surfaces as a PERMANENT (non-retryable) error, using mocked HTTP
     responses (no real network)."""
     import dataclasses as _dc
+
     import httpx
 
     from src import agent
 
-    monkeypatch.setattr(agent, "SETTINGS", _dc.replace(
-        agent.SETTINGS, llm_api_key="test-key"))
+    monkeypatch.setattr(
+        agent, "SETTINGS", _dc.replace(agent.SETTINGS, llm_api_key="test-key")
+    )
     llm = agent.OpenAILLM()
 
     async def _mocked_post(url, headers, json, *, status=200, exc=None):
         if exc is not None:
             raise exc
-        return httpx.Response(status, request=httpx.Request("POST", url), json={"choices": [{"message": {"content": "{}"}}], "usage": {}})
+        return httpx.Response(
+            status,
+            request=httpx.Request("POST", url),
+            json={"choices": [{"message": {"content": "{}"}}], "usage": {}},
+        )
 
     async def _run(code, exc=None):
-        monkeypatch.setattr(llm, "_post", lambda *a, **
-                            k: _mocked_post(*a, **k, status=code, exc=exc))
+        monkeypatch.setattr(
+            llm, "_post", lambda *a, **k: _mocked_post(*a, **k, status=code, exc=exc)
+        )
         try:
             await llm._chat("sys", "user")
             return None
@@ -479,8 +553,10 @@ def test_real_llm_error_classification_mocked(monkeypatch):
     assert asyncio.run(_run(401)) is agent.PermanentError
     assert asyncio.run(_run(403)) is agent.PermanentError
     assert asyncio.run(_run(404)) is agent.PermanentError
-    assert asyncio.run(_run(200, exc=httpx.ConnectError("refused"))
-                       ) is agent.TransientError
+    assert (
+        asyncio.run(_run(200, exc=httpx.ConnectError("refused")))
+        is agent.TransientError
+    )
 
 
 def test_real_search_error_classification_mocked(monkeypatch):
@@ -498,8 +574,9 @@ def test_real_search_error_classification_mocked(monkeypatch):
         return httpx.Response(status, request=httpx.Request("GET", url))
 
     async def _run(exc=None, status=200):
-        monkeypatch.setattr(tool, "_get", lambda *a, **
-                            k: _mocked_get(*a, **k, status=status, exc=exc))
+        monkeypatch.setattr(
+            tool, "_get", lambda *a, **k: _mocked_get(*a, **k, status=status, exc=exc)
+        )
         try:
             await tool.search("hello world topic", 1, 0.0)
             return None
@@ -520,8 +597,7 @@ def test_search_tool_followup_queries_expand_evidence():
     tool = agent.SearchTool()
     request = "test topic"
     first = asyncio.run(tool.search(request, 7, 0.0))
-    followup = asyncio.run(tool.search(
-        request, 7, 0.0, ["targeted mechanism query"]))
+    followup = asyncio.run(tool.search(request, 7, 0.0, ["targeted mechanism query"]))
     assert first and followup
     assert {p.id for p in first}.isdisjoint({p.id for p in followup})
 
@@ -533,7 +609,7 @@ def test_event_metrics_split_redeliveries_and_dedup():
     em = metrics.event_metrics(
         [
             {"outcome": "approved"},
-            {"outcome": "deduplicated"},   # the one redelivery -> dedup outcome
+            {"outcome": "deduplicated"},  # the one redelivery -> dedup outcome
         ],
         redeliveries=1,
         terminal_mutations=0,
@@ -545,7 +621,8 @@ def test_event_metrics_split_redeliveries_and_dedup():
     # a redelivery that hits a terminal job is a terminal_event, not a dedup
     em2 = metrics.event_metrics(
         [{"outcome": "ignored_terminal"}, {"outcome": "ignored_terminal"}],
-        redeliveries=2, terminal_mutations=0,
+        redeliveries=2,
+        terminal_mutations=0,
     )
     assert em2["deduplicated_events"] == 0
     assert em2["terminal_events"] == 2
@@ -612,21 +689,28 @@ def test_job_status_includes_identity_and_awaiting(monkeypatch):
     """The workflow status query must expose the job identity required by the task
     (job_id, tenant_id, creation time, job_class, deadline) and whether the job is
     actually awaiting an approval, not merely in WAITING_EVENT."""
-    from types import SimpleNamespace
-
     from datetime import datetime, timezone
+    from types import SimpleNamespace
 
     wf = workflows.ResearchJobWorkflow()
     wf.spec = models.JobSpec(
-        job_id="j1", tenant_id="u1", job_class="long", priority=0,
-        created_iso="2026-01-01T00:00:00+00:00")
+        job_id="j1",
+        tenant_id="u1",
+        job_class="long",
+        priority=0,
+        created_iso="2026-01-01T00:00:00+00:00",
+    )
     wf._deadline = datetime(2026, 1, 1, tzinfo=timezone.utc)
     wf.state = models.JobState.WAITING_EVENT.value
     wf.pending_approval = models.ApprovalRequest(
-        approval_id="j1:approval:1", job_id="j1", draft_summary="draft",
-        created_iso="2026-01-01T00:00:00+00:00")
+        approval_id="j1:approval:1",
+        job_id="j1",
+        draft_summary="draft",
+        created_iso="2026-01-01T00:00:00+00:00",
+    )
     monkeypatch.setattr(
-        workflows.workflow, "info", lambda: SimpleNamespace(run_id="run-1"))
+        workflows.workflow, "info", lambda: SimpleNamespace(run_id="run-1")
+    )
 
     st = wf.get_status()
     assert st.created_iso == "2026-01-01T00:00:00+00:00"
@@ -685,12 +769,23 @@ def test_api_status_merges_registry_timestamps():
     observed creation/start/completion timestamps and job identity."""
     from src.api_server import _merge_status
 
-    status = {"job_id": "j1", "state": "RUNNING", "created_iso": "",
-              "started_iso": "", "completed_iso": "", "deadline_iso": ""}
-    row = {"job_id": "j1", "created_iso": "2026-01-01T00:00:00+00:00",
-           "started_iso": "2026-01-01T00:00:01+00:00", "completed_iso": "",
-           "deadline_iso": "2026-01-01T00:10:00+00:00", "job_class": "short",
-           "priority": 0}
+    status = {
+        "job_id": "j1",
+        "state": "RUNNING",
+        "created_iso": "",
+        "started_iso": "",
+        "completed_iso": "",
+        "deadline_iso": "",
+    }
+    row = {
+        "job_id": "j1",
+        "created_iso": "2026-01-01T00:00:00+00:00",
+        "started_iso": "2026-01-01T00:00:01+00:00",
+        "completed_iso": "",
+        "deadline_iso": "2026-01-01T00:10:00+00:00",
+        "job_class": "short",
+        "priority": 0,
+    }
     merged = _merge_status(status, row)
     assert merged["state"] == "RUNNING"
     assert merged["created_iso"] == "2026-01-01T00:00:00+00:00"
@@ -762,8 +857,8 @@ def test_pick_next_unified_fair_no_resume_starvation(monkeypatch):
     p1, p2, p3 = _pick(), _pick(), _pick()
     # round-robin across the combined pool: alice-resume, bob-new, alice-resume
     assert p1 == ("resume", "alice", "a1")
-    assert p2 == ("new", "bob", "b1")          # bob's new job is NOT starved
-    assert p3 == ("resume", "alice", "a2")      # oldest-first within a user (aging)
+    assert p2 == ("new", "bob", "b1")  # bob's new job is NOT starved
+    assert p3 == ("resume", "alice", "a2")  # oldest-first within a user (aging)
     # a user at its per-user cap is skipped (no slot monopolization)
     wf.pending = {"bob": ["b1"]}
     wf.resume_pending = {}
@@ -827,7 +922,7 @@ def test_dispatch_global_concurrency_cap(monkeypatch):
     monkeypatch.setattr(workflows, "_now", lambda: fixed)
     wf = _sch()
     wf.max_concurrency = 2
-    wf.max_per_user = 8   # per-user cap is LARGER than the global cap
+    wf.max_per_user = 8  # per-user cap is LARGER than the global cap
     wf.policy_name = "fair"
     t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
     wf.pending = {"alice": ["a1", "a2", "a3"]}
@@ -846,7 +941,9 @@ def test_dispatch_global_concurrency_cap(monkeypatch):
     assert wf._pick_next() is None
     # A held-slot resume is NOT gated by the global cap (granted in the pre-pass).
     wf.resume_pending = {"a1": t0}
-    assert wf._pick_next() is None  # a1 holds its slot; released-slot resumes still need a slot
+    assert (
+        wf._pick_next() is None
+    )  # a1 holds its slot; released-slot resumes still need a slot
 
 
 def _dispatch_order(wf) -> list[str]:
@@ -888,18 +985,23 @@ def test_fifo_vs_fair_dispatch_ordering(monkeypatch):
         wf.pending = {"alice": ["a1", "a2"], "bob": ["b1"]}
         wf.pending_ids = {"a1", "a2", "b1"}
         wf.job_user = {"a1": "alice", "a2": "alice", "b1": "bob"}
-        wf.enqueued_at = {"a1": t0, "a2": t0 +
-                          timedelta(seconds=1), "b1": t0 + timedelta(seconds=2)}
+        wf.enqueued_at = {
+            "a1": t0,
+            "a2": t0 + timedelta(seconds=1),
+            "b1": t0 + timedelta(seconds=2),
+        }
         wf.resume_pending = {}
         wf.running = set()
         wf.running_per_user = {}
         wf.last_user = None
         return wf
 
-    assert _dispatch_order(fresh("fifo")) == [
-        "a1", "a2", "b1"], "FIFO must be globally oldest-first"
-    assert _dispatch_order(fresh("fair")) == [
-        "a1", "b1", "a2"], "Fair must round-robin across users (oldest within user)"
+    assert _dispatch_order(fresh("fifo")) == ["a1", "a2", "b1"], (
+        "FIFO must be globally oldest-first"
+    )
+    assert _dispatch_order(fresh("fair")) == ["a1", "b1", "a2"], (
+        "Fair must round-robin across users (oldest within user)"
+    )
 
 
 def test_scheduler_submit_does_not_reject_uninitialized_queue_limit(monkeypatch):
@@ -912,8 +1014,9 @@ def test_scheduler_submit_does_not_reject_uninitialized_queue_limit(monkeypatch)
 
     from src import models
 
-    monkeypatch.setattr(workflows, "_now", lambda: datetime(
-        2026, 1, 2, tzinfo=timezone.utc))
+    monkeypatch.setattr(
+        workflows, "_now", lambda: datetime(2026, 1, 2, tzinfo=timezone.utc)
+    )
     spec = models.JobSpec(job_id="j1", tenant_id="alice", job_class="short")
 
     # (1) not ready -> submit is buffered, never rejected against empty state
@@ -927,7 +1030,7 @@ def test_scheduler_submit_does_not_reject_uninitialized_queue_limit(monkeypatch)
     # (2) ready + queue_limit still 0 -> guard skipped, job admitted (not rejected)
     wf2 = _sch()
     wf2._ready = True
-    wf2.queue_limit = 0      # not yet configured by run()
+    wf2.queue_limit = 0  # not yet configured by run()
     wf2.max_concurrency = 8
     wf2.max_per_user = 8
     _asyncio.run(wf2.submit(spec))
@@ -946,22 +1049,25 @@ def test_scheduler_signal_deferral_and_user_recovery(monkeypatch):
 
     from src import models
 
-    monkeypatch.setattr(workflows, "_now", lambda: datetime(
-        2026, 1, 2, tzinfo=timezone.utc))
+    monkeypatch.setattr(
+        workflows, "_now", lambda: datetime(2026, 1, 2, tzinfo=timezone.utc)
+    )
 
     # (1) not ready yet -> signal buffered, not processed against empty state
     wf = _sch()
     wf._ready = False
     _asyncio.run(wf.job_resumed("j1"))
-    assert wf._deferred == [("job_resumed", ("j1",))
-                            ], "pre-init signal must be buffered"
+    assert wf._deferred == [("job_resumed", ("j1",))], (
+        "pre-init signal must be buffered"
+    )
     assert "j1" not in wf.resume_pending
 
     # (2) ready + job_user lost + job_specs has the job -> recover + grantable
     wf2 = _sch()
     wf2._ready = True
-    wf2.job_specs = {"j1": models.JobSpec(
-        job_id="j1", tenant_id="carol", job_class="long")}
+    wf2.job_specs = {
+        "j1": models.JobSpec(job_id="j1", tenant_id="carol", job_class="long")
+    }
     _asyncio.run(wf2.job_resumed("j1"))
     assert "j1" in wf2.resume_pending
     assert wf2.job_user["j1"] == "carol", "user must be recovered from job_specs"
@@ -993,8 +1099,13 @@ def test_bounded_event_state():
     wf._events_since_continue = 0
 
     for i in range(10):
-        _asyncio.run(wf.submit_event(models.ExternalEvent(
-            event_id=f"e{i}", job_id="j", event_type="test_event", payload={})))
+        _asyncio.run(
+            wf.submit_event(
+                models.ExternalEvent(
+                    event_id=f"e{i}", job_id="j", event_type="test_event", payload={}
+                )
+            )
+        )
 
     # bounded: only the most recent max_events_per_job events are retained
     assert len(wf.seen_events) <= 3
@@ -1003,15 +1114,25 @@ def test_bounded_event_state():
 
     # cancellation still works after the cap (durable side effect, not a recorded result)
     wf.cancel_requested = False
-    _asyncio.run(wf.submit_event(models.ExternalEvent(
-        event_id="cancel-x", job_id="j", event_type="cancel", payload={})))
+    _asyncio.run(
+        wf.submit_event(
+            models.ExternalEvent(
+                event_id="cancel-x", job_id="j", event_type="cancel", payload={}
+            )
+        )
+    )
     assert wf.cancel_requested is True
     assert len(wf.seen_events) <= 3  # still bounded
 
     # redelivery of a recent event within the window is still deduplicated
     wf.dup_events = 0
-    _asyncio.run(wf.submit_event(models.ExternalEvent(
-        event_id="e9", job_id="j", event_type="test_event", payload={})))
+    _asyncio.run(
+        wf.submit_event(
+            models.ExternalEvent(
+                event_id="e9", job_id="j", event_type="test_event", payload={}
+            )
+        )
+    )
     assert wf.dup_events == 1
     assert len(wf.seen_events) <= 3
 
@@ -1038,26 +1159,38 @@ def test_premature_approval_stays_inert_when_delivered_later():
     wf.approval_received = False
     wf.approvals = []
     wf.pending_approval = models.ApprovalRequest(
-        approval_id="j1:approval:1", job_id="j1", draft_summary="draft",
-        created_iso="")
+        approval_id="j1:approval:1", job_id="j1", draft_summary="draft", created_iso=""
+    )
     wf._events_since_continue = 0
 
     # Delivered later (e.g. outbox-relayed after a crash), but stamped premature.
-    _asyncio.run(wf.submit_event(models.ExternalEvent(
-        event_id="premature-approval", job_id="j1", event_type="approval",
-        payload={"approval_id": "j1:approval:1", "decision": "approve"},
-        awaiting_approval=False,
-    )))
+    _asyncio.run(
+        wf.submit_event(
+            models.ExternalEvent(
+                event_id="premature-approval",
+                job_id="j1",
+                event_type="approval",
+                payload={"approval_id": "j1:approval:1", "decision": "approve"},
+                awaiting_approval=False,
+            )
+        )
+    )
     assert wf.approval_decision is None, "premature approval must not be accepted"
     assert wf.approval_received is False
     assert wf.event_results["premature-approval"]["outcome"] == "late_approval"
     assert wf.late_events == 1
 
     # A genuine on-time approval is still accepted.
-    _asyncio.run(wf.submit_event(models.ExternalEvent(
-        event_id="on-time-approval", job_id="j1", event_type="approval",
-        payload={"approval_id": "j1:approval:1", "decision": "approve"},
-        awaiting_approval=True,
-    )))
+    _asyncio.run(
+        wf.submit_event(
+            models.ExternalEvent(
+                event_id="on-time-approval",
+                job_id="j1",
+                event_type="approval",
+                payload={"approval_id": "j1:approval:1", "decision": "approve"},
+                awaiting_approval=True,
+            )
+        )
+    )
     assert wf.approval_decision == "approve"
     assert wf.event_results["on-time-approval"]["outcome"] == "approved"

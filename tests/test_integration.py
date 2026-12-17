@@ -2,13 +2,15 @@ import os
 import threading
 import time
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from src.api_client import HarnessClient
 
 BASE = os.environ.get("HARNESS_API_BASE") or (
-    f"http://127.0.0.1:{os.environ.get('HARNESS_API_PORT', '8000')}")
+    f"http://127.0.0.1:{os.environ.get('HARNESS_API_PORT', '8000')}"
+)
 TERMINAL = ("SUCCEEDED", "FAILED", "CANCELLED", "TIMED_OUT")
 
 
@@ -22,7 +24,8 @@ def client():
             "harness not running on " + BASE + " - run `make integration-suite` "
             "(boots worker + API and runs this suite) or start them first"
         )
-    return c
+    yield c
+    c.close()
 
 
 def _wait(client, jid, wanted, timeout=120):
@@ -40,7 +43,10 @@ def _fill_slots(client, n):
     per-user limit does not interfere), returning their job ids."""
     return [
         client.create_job(
-            f"blk-{i}", idempotency_key=f"blk-{i}-{uuid.uuid4().hex[:8]}", job_class="long")["body"]["job_id"]
+            f"blk-{i}",
+            idempotency_key=f"blk-{i}-{uuid.uuid4().hex[:8]}",
+            job_class="long",
+        )["body"]["job_id"]
         for i in range(n)
     ]
 
@@ -51,7 +57,9 @@ def _drain_active(client, timeout=240):
     residue left by queue-limit tests so later tests start from a clean scheduler."""
     dl = time.time() + timeout
     while time.time() < dl:
-        for jid in [j["job_id"] for j in client.list_jobs()]:
+        for jid in [
+            j["job_id"] for j in client.list_jobs() if j["status"] == "WAITING_EVENT"
+        ]:
             s = client.get_job(jid)["body"]
             if s["state"] == "WAITING_EVENT" and s.get("pending_approval_id"):
                 client.approve(jid, s["pending_approval_id"])
@@ -66,6 +74,7 @@ def _registry():
     tests can verify the dedup table / delivery log directly."""
     from src.config import REGISTRY_DB
     from src.registry import JobRegistry
+
     return JobRegistry(REGISTRY_DB)
 
 
@@ -84,6 +93,7 @@ def test_concurrent_idempotent_creation(client):
 
     def post():
         results.append(client.create_job("u1", idempotency_key=key)["body"])
+
     threads = [threading.Thread(target=post) for _ in range(10)]
     for t in threads:
         t.start()
@@ -101,8 +111,8 @@ def test_concurrent_idempotency_payload_mismatch_409(client):
     outcomes = {}
 
     def post(rd):
-        outcomes[rd] = client.create_job(
-            "u1", idempotency_key=key, request=rd)
+        outcomes[rd] = client.create_job("u1", idempotency_key=key, request=rd)
+
     threads = [threading.Thread(target=post, args=(rd,)) for rd in ("idea-A", "idea-B")]
     for t in threads:
         t.start()
@@ -168,8 +178,9 @@ def test_idempotency_deadline_seconds_mismatch_409(client):
 def test_admission_202_is_confirmed(client):
     """A fresh accepted job returns 202 only after durable admission; the
     API waits for the scheduler's admission decision before returning 202."""
-    r = client.create_job("u1", idempotency_key="itest-202-" +
-                          uuid.uuid4().hex[:8], job_class="short")
+    r = client.create_job(
+        "u1", idempotency_key="itest-202-" + uuid.uuid4().hex[:8], job_class="short"
+    )
     assert r["status"] == 202, r
     jid = r["body"]["job_id"]
     assert client.get_job(jid)["body"]["job_id"] == jid  # job exists / was admitted
@@ -181,8 +192,9 @@ def test_admission_202_is_confirmed(client):
 
 
 def test_approve_succeeds(client):
-    j = client.create_job("u1", idempotency_key="itest-ok-" +
-                          uuid.uuid4().hex[:6])["body"]["job_id"]
+    j = client.create_job("u1", idempotency_key="itest-ok-" + uuid.uuid4().hex[:6])[
+        "body"
+    ]["job_id"]
     _wait(client, j, {"WAITING_EVENT"})
     aid = client.get_job(j)["body"]["pending_approval_id"]
     client.approve(j, aid)
@@ -191,11 +203,37 @@ def test_approve_succeeds(client):
     assert fin["publication"]
 
 
+def test_draft_matches_publication(client):
+    job_id = client.create_job("review", request="Graph retrieval")["body"]["job_id"]
+    state = _wait(client, job_id, {"WAITING_EVENT"})
+    draft = client.read_report(job_id)
+    assert "Graph retrieval" in draft
+    assert _registry().get_publication(job_id) is None
+    client.approve(job_id, state["pending_approval_id"])
+    assert client.wait_for_terminal(job_id)["state"] == "SUCCEEDED"
+    assert draft == client.read_report(job_id) == _registry().get_publication(job_id)
+
+
+def test_expired_absolute_deadline_replays(client):
+    key = uuid.uuid4().hex
+    absolute = (datetime.now(timezone.utc) + timedelta(seconds=2)).isoformat()
+    created = client.create_job("review", key, deadline_iso=absolute)
+    assert created["status"] == 202
+    job_id = created["body"]["job_id"]
+    assert client.create_job("review", key)["status"] == 409
+    assert client.wait_for_terminal(job_id, timeout=6)["state"] == "TIMED_OUT"
+    replay = client.create_job("review", key, deadline_iso=absolute)
+    assert replay["status"] == 200 and replay["body"]["job_id"] == job_id
+
+
 def test_valid_future_deadline_accepted(client):
     # A timezone-aware future deadline is accepted and the job runs normally.
     # Runs early, before the queue-flood tests so a full queue cannot 429 it.
-    j = client.create_job("u1", idempotency_key="va-ok-" + uuid.uuid4().hex[:6],
-                          deadline_iso="2030-01-01T00:00:00+00:00")["body"]["job_id"]
+    j = client.create_job(
+        "u1",
+        idempotency_key="va-ok-" + uuid.uuid4().hex[:6],
+        deadline_iso=(datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
+    )["body"]["job_id"]
     _wait(client, j, {"WAITING_EVENT"})
     aid = client.get_job(j)["body"]["pending_approval_id"]
     client.approve(j, aid)
@@ -204,8 +242,9 @@ def test_valid_future_deadline_accepted(client):
 
 
 def test_reject_fails(client):
-    j = client.create_job("u1", idempotency_key="itest-rej-" +
-                          uuid.uuid4().hex[:6])["body"]["job_id"]
+    j = client.create_job("u1", idempotency_key="itest-rej-" + uuid.uuid4().hex[:6])[
+        "body"
+    ]["job_id"]
     _wait(client, j, {"WAITING_EVENT"})
     aid = client.get_job(j)["body"]["pending_approval_id"]
     client.approve(j, aid, decision="reject")
@@ -215,8 +254,9 @@ def test_reject_fails(client):
 
 def test_cancel_while_running(client):
     # Runs with an otherwise-idle queue so the long job dispatches immediately.
-    j = client.create_job("u1", idempotency_key="itest-cr-" + uuid.uuid4().hex[:6],
-                          job_class="long")["body"]["job_id"]
+    j = client.create_job(
+        "u1", idempotency_key="itest-cr-" + uuid.uuid4().hex[:6], job_class="long"
+    )["body"]["job_id"]
     deadline = time.time() + 60
     cancelled = False
     while time.time() < deadline:
@@ -224,7 +264,10 @@ def test_cancel_while_running(client):
         if s["state"] == "RUNNING":
             r = client.cancel(j)
             cancelled = r["body"].get("outcome") in (
-                "cancel_requested", "cancelled", "cancelled_while_queued")
+                "cancel_requested",
+                "cancelled",
+                "cancelled_while_queued",
+            )
             break
         if s["state"] in TERMINAL:
             break
@@ -235,15 +278,19 @@ def test_cancel_while_running(client):
 
 
 def test_deadline_without_approval(client):
-    j = client.create_job("u1", idempotency_key="itest-to-" + uuid.uuid4().hex[:6],
-                          deadline_seconds=5)["body"]["job_id"]
+    j = client.create_job(
+        "u1", idempotency_key="itest-to-" + uuid.uuid4().hex[:6], deadline_seconds=5
+    )["body"]["job_id"]
     fin = client.wait_for_terminal(j, timeout=40)
     assert fin["state"] == "TIMED_OUT"
 
 
 def test_cancel_while_waiting(client):
-    j = client.create_job("u1", idempotency_key="itest-cancel-" + uuid.uuid4().hex[:6],
-                          deadline_seconds=120)["body"]["job_id"]
+    j = client.create_job(
+        "u1",
+        idempotency_key="itest-cancel-" + uuid.uuid4().hex[:6],
+        deadline_seconds=120,
+    )["body"]["job_id"]
     _wait(client, j, {"WAITING_EVENT"})
     client.cancel(j)
     fin = client.wait_for_terminal(j, timeout=40)
@@ -251,8 +298,9 @@ def test_cancel_while_waiting(client):
 
 
 def test_duplicate_approval_event_single_publication(client):
-    j = client.create_job("u1", idempotency_key="itest-dup-" +
-                          uuid.uuid4().hex[:6])["body"]["job_id"]
+    j = client.create_job("u1", idempotency_key="itest-dup-" + uuid.uuid4().hex[:6])[
+        "body"
+    ]["job_id"]
     _wait(client, j, {"WAITING_EVENT"})
     aid = client.get_job(j)["body"]["pending_approval_id"]
     eid = "itest-dup-event"
@@ -268,23 +316,27 @@ def test_duplicate_approval_event_single_publication(client):
     assert len(ev) == 1, "dedup table must have exactly one row for the event_id"
     assert ev[0]["delivery_count"] == 2, "dedup delivery_count must equal delivery rows"
     rows = [r for r in reg.get_event_deliveries(j) if r["event_id"] == eid]
-    assert len(rows) == 2, "delivery log must record both deliveries (redelivery counted)"
+    assert len(rows) == 2, (
+        "delivery log must record both deliveries (redelivery counted)"
+    )
 
 
 def test_event_cross_job_conflict_409(client):
     """event_id is globally unique: reusing the SAME event_id for a DIFFERENT job
     must be rejected with 409 (cross-job conflict), never delivered."""
     eid = "xjob-" + uuid.uuid4().hex[:8]
-    j1 = client.create_job("u1", idempotency_key="itest-xj1-" +
-                           uuid.uuid4().hex[:6], job_class="short")["body"]["job_id"]
+    j1 = client.create_job(
+        "u1", idempotency_key="itest-xj1-" + uuid.uuid4().hex[:6], job_class="short"
+    )["body"]["job_id"]
     _wait(client, j1, {"WAITING_EVENT"})
     aid1 = client.get_job(j1)["body"]["pending_approval_id"]
     r1 = client.approve(j1, aid1, event_id=eid)
     assert r1["status"] in (200, 202), r1
     assert client.wait_for_terminal(j1, timeout=60)["state"] == "SUCCEEDED"
     # a different job must NOT reuse the same event_id
-    j2 = client.create_job("u1", idempotency_key="itest-xj2-" +
-                           uuid.uuid4().hex[:6], job_class="short")["body"]["job_id"]
+    j2 = client.create_job(
+        "u1", idempotency_key="itest-xj2-" + uuid.uuid4().hex[:6], job_class="short"
+    )["body"]["job_id"]
     _wait(client, j2, {"WAITING_EVENT"})
     aid2 = client.get_job(j2)["body"]["pending_approval_id"]
     r2 = client.approve(j2, aid2, event_id=eid)
@@ -301,8 +353,12 @@ def test_event_redelivery_after_failure_consistent(client):
     API failed post-signal) must not create a duplicate transition, and the dedup
     table and delivery log must stay consistent: 1 dedup row, delivery_count==2,
     2 delivery rows."""
-    j = client.create_job("u1", idempotency_key="itest-redel-" + uuid.uuid4().hex[:6],
-                          job_class="short", deadline_seconds=120)["body"]["job_id"]
+    j = client.create_job(
+        "u1",
+        idempotency_key="itest-redel-" + uuid.uuid4().hex[:6],
+        job_class="short",
+        deadline_seconds=120,
+    )["body"]["job_id"]
     _wait(client, j, {"WAITING_EVENT"})
     aid = client.get_job(j)["body"]["pending_approval_id"]
     eid = "redel-" + uuid.uuid4().hex[:8]
@@ -319,15 +375,18 @@ def test_event_redelivery_after_failure_consistent(client):
     assert len(ev) == 1, "dedup table must have exactly one row for the event_id"
     assert ev[0]["delivery_count"] == 2, "dedup delivery_count must equal delivery rows"
     rows = [r for r in reg.get_event_deliveries(j) if r["event_id"] == eid]
-    assert len(rows) == 2, "delivery log must record both deliveries (redelivery counted)"
+    assert len(rows) == 2, (
+        "delivery log must record both deliveries (redelivery counted)"
+    )
 
 
 def test_durable_dedup_confirmed_redelivery(client):
     """A confirmed event_id is deduplicated on redelivery,
     even though the workflow's in-memory dedup set is bounded/evicted — the registry
     is the durable source of truth across the whole job lifetime (incl. continue_as_new)."""
-    j = client.create_job("u-dd", idempotency_key="itest-dd-" + uuid.uuid4().hex[:6],
-                          deadline_seconds=120)["body"]["job_id"]
+    j = client.create_job(
+        "u-dd", idempotency_key="itest-dd-" + uuid.uuid4().hex[:6], deadline_seconds=120
+    )["body"]["job_id"]
     _wait(client, j, {"WAITING_EVENT"})
     eid = "dd-" + uuid.uuid4().hex[:6]
     r1 = client.send_event(j, eid, "test_event", {"x": 1})
@@ -346,8 +405,12 @@ def test_premature_approval_not_valid_on_redelivery(client):
     (recorded late_approval); redelivering the SAME event_id later — when the job IS
     waiting — must NOT make it valid: it is durably deduplicated, so the job does not
     proceed without a genuinely new approval."""
-    j = client.create_job("u-pre", idempotency_key="itest-pre-" + uuid.uuid4().hex[:6],
-                          job_class="long", deadline_seconds=120)["body"]["job_id"]
+    j = client.create_job(
+        "u-pre",
+        idempotency_key="itest-pre-" + uuid.uuid4().hex[:6],
+        job_class="long",
+        deadline_seconds=120,
+    )["body"]["job_id"]
     _wait(client, j, {"RUNNING"})  # long job stays RUNNING well before WAITING
     eid = "pre-" + uuid.uuid4().hex[:6]
     r1 = client.approve(j, f"{j}:approval:1", event_id=eid)  # premature (pre-WAITING)
@@ -360,15 +423,22 @@ def test_premature_approval_not_valid_on_redelivery(client):
 
 def test_crash_before_signal_redelivery_delivers(client):
     """A delivery left unconfirmed by an API crash completes on client retry."""
-    j = client.create_job("u-ob", idempotency_key="itest-ob-" + uuid.uuid4().hex[:6],
-                          deadline_seconds=120)["body"]["job_id"]
+    j = client.create_job(
+        "u-ob", idempotency_key="itest-ob-" + uuid.uuid4().hex[:6], deadline_seconds=120
+    )["body"]["job_id"]
     _wait(client, j, {"WAITING_EVENT"})
     aid = client.get_job(j)["body"]["pending_approval_id"]
     reg = _registry()
     eid = "ob-" + uuid.uuid4().hex[:6]
     # Simulate the crash: delivery is durable in SQLite as 'delivering' but never sent.
-    reg.log_event(eid, j, "approval", {
-                  "decision": "approve", "approval_id": aid}, "", "delivering")
+    reg.log_event(
+        eid,
+        j,
+        "approval",
+        {"decision": "approve", "approval_id": aid},
+        "",
+        "delivering",
+    )
     # A client retry with the SAME event_id completes the pending delivery (delivers).
     r = client.approve(j, aid, event_id=eid)
     assert r["body"]["outcome"] in ("approved", "deduplicated"), r
@@ -389,8 +459,9 @@ def test_concurrent_identical_event_single_job(client):
     """Simultaneous identical deliveries to one job yield one logical processing
     (one canonical dedup row and one
     publication); the losers are deduplicated and never double-process the workflow."""
-    j = client.create_job("u-ce", idempotency_key="itest-ce-" + uuid.uuid4().hex[:6],
-                          deadline_seconds=120)["body"]["job_id"]
+    j = client.create_job(
+        "u-ce", idempotency_key="itest-ce-" + uuid.uuid4().hex[:6], deadline_seconds=120
+    )["body"]["job_id"]
     _wait(client, j, {"WAITING_EVENT"})
     aid = client.get_job(j)["body"]["pending_approval_id"]
     eid = "ce-" + uuid.uuid4().hex[:8]
@@ -398,6 +469,7 @@ def test_concurrent_identical_event_single_job(client):
 
     def post():
         results.append(client.approve(j, aid, event_id=eid))
+
     threads = [threading.Thread(target=post) for _ in range(8)]
     for t in threads:
         t.start()
@@ -420,16 +492,22 @@ def test_concurrent_same_event_id_cross_job(client):
     eid = "cj-" + uuid.uuid4().hex[:8]
     jobs = []
     for i in range(3):
-        j = client.create_job(f"u-cj{i}", idempotency_key=f"itest-cj{i}-" + uuid.uuid4().hex[:6],
-                              deadline_seconds=120)["body"]["job_id"]
+        j = client.create_job(
+            f"u-cj{i}",
+            idempotency_key=f"itest-cj{i}-" + uuid.uuid4().hex[:6],
+            deadline_seconds=120,
+        )["body"]["job_id"]
         _wait(client, j, {"WAITING_EVENT"})
         jobs.append((j, client.get_job(j)["body"]["pending_approval_id"]))
     results = {}
 
     def post(idx, j, aid):
         results[idx] = client.approve(j, aid, event_id=eid)
-    threads = [threading.Thread(target=post, args=(i, j, aid))
-               for i, (j, aid) in enumerate(jobs)]
+
+    threads = [
+        threading.Thread(target=post, args=(i, j, aid))
+        for i, (j, aid) in enumerate(jobs)
+    ]
     for t in threads:
         t.start()
     for t in threads:
@@ -456,14 +534,16 @@ def test_concurrent_same_event_id_different_payload(client):
     """Simultaneous deliveries of one event_id with different payloads are
     serialized: exactly one envelope wins (200), every
     other is an envelope-mismatch conflict (409) and is never delivered."""
-    j = client.create_job("u-cp", idempotency_key="itest-cp-" + uuid.uuid4().hex[:6],
-                          deadline_seconds=120)["body"]["job_id"]
+    j = client.create_job(
+        "u-cp", idempotency_key="itest-cp-" + uuid.uuid4().hex[:6], deadline_seconds=120
+    )["body"]["job_id"]
     _wait(client, j, {"WAITING_EVENT"})
     eid = "cp-" + uuid.uuid4().hex[:8]
     results = {}
 
     def post(idx, payload):
         results[idx] = client.send_event(j, eid, "test_event", payload)
+
     threads = [threading.Thread(target=post, args=(i, {"x": i})) for i in range(6)]
     for t in threads:
         t.start()
@@ -485,15 +565,24 @@ def test_outbox_auto_delivery_before_signal(client):
     """A delivery written before signaling is delivered by the background relay
     after recovery — no API restart,
     no client re-request — and the outbox drains empty with no duplicate transition."""
-    j = client.create_job("u-ob1", idempotency_key="itest-ob1-" + uuid.uuid4().hex[:6],
-                          deadline_seconds=120)["body"]["job_id"]
+    j = client.create_job(
+        "u-ob1",
+        idempotency_key="itest-ob1-" + uuid.uuid4().hex[:6],
+        deadline_seconds=120,
+    )["body"]["job_id"]
     _wait(client, j, {"WAITING_EVENT"})
     aid = client.get_job(j)["body"]["pending_approval_id"]
     reg = _registry()
     eid = "ob1-" + uuid.uuid4().hex[:8]
     # simulate crash-before-signal: delivery durable in SQLite as 'delivering', never sent
-    reg.log_event(eid, j, "approval", {
-                  "decision": "approve", "approval_id": aid}, "", "delivering")
+    reg.log_event(
+        eid,
+        j,
+        "approval",
+        {"decision": "approve", "approval_id": aid},
+        "",
+        "delivering",
+    )
     # NO client call — the background relay must deliver it automatically
     assert client.wait_for_terminal(j, timeout=60)["state"] == "SUCCEEDED"
     assert _wait_outbox_drained(reg), "outbox must be empty after the relay delivers"
@@ -503,8 +592,11 @@ def test_outbox_auto_delivery_before_signal(client):
 def test_outbox_auto_delivery_after_signal_before_save(client):
     """After a post-signal crash, the relay re-signals idempotently and records the
     confirmed outcome without a duplicate transition."""
-    j = client.create_job("u-ob2", idempotency_key="itest-ob2-" + uuid.uuid4().hex[:6],
-                          deadline_seconds=120)["body"]["job_id"]
+    j = client.create_job(
+        "u-ob2",
+        idempotency_key="itest-ob2-" + uuid.uuid4().hex[:6],
+        deadline_seconds=120,
+    )["body"]["job_id"]
     _wait(client, j, {"WAITING_EVENT"})
     aid = client.get_job(j)["body"]["pending_approval_id"]
     eid = "ob2-" + uuid.uuid4().hex[:8]
@@ -527,8 +619,9 @@ def test_premature_approval_outbox_relay_rejected(client):
     late_approval when the relay delivers it after the job reached
     WAITING_EVENT — it must never become a valid approval. The job stays waiting; the
     delivery is confirmed late_approval and the outbox drains."""
-    j = client.create_job("u-pa", idempotency_key="itest-pa-" + uuid.uuid4().hex[:6],
-                          deadline_seconds=120)["body"]["job_id"]
+    j = client.create_job(
+        "u-pa", idempotency_key="itest-pa-" + uuid.uuid4().hex[:6], deadline_seconds=120
+    )["body"]["job_id"]
     _wait(client, j, {"WAITING_EVENT"})
     aid = client.get_job(j)["body"]["pending_approval_id"]
     reg = _registry()
@@ -536,8 +629,13 @@ def test_premature_approval_outbox_relay_rejected(client):
     # Simulate a PREMATURE approval (registered while the job was not awaiting) that
     # an API crash left in the outbox as 'delivering' with awaiting_approval=0.
     status, did, _, _ = reg.register_event(
-        eid, j, "approval", {"decision": "approve", "approval_id": aid}, "",
-        awaiting_approval=False)
+        eid,
+        j,
+        "approval",
+        {"decision": "approve", "approval_id": aid},
+        "",
+        awaiting_approval=False,
+    )
     assert status == "new"
     # The relay auto-delivers it to the now-WAITING_EVENT job; the workflow MUST
     # reject it as late_approval (premature), never approve it.
@@ -546,8 +644,9 @@ def test_premature_approval_outbox_relay_rejected(client):
     assert s["state"] == "WAITING_EVENT", "premature approval must not approve the job"
     assert s["pending_approval_id"] == aid, "job must still be awaiting its approval"
     rows = [x for x in reg.get_event_deliveries(j) if x["event_id"] == eid]
-    assert rows and rows[-1]["outcome"] == "late_approval", \
+    assert rows and rows[-1]["outcome"] == "late_approval", (
         f"premature approval must be confirmed late_approval, got {rows[-1]['outcome'] if rows else 'none'}"
+    )
 
 
 def test_premature_approval_client_retry_rejected(client):
@@ -558,16 +657,22 @@ def test_premature_approval_client_retry_rejected(client):
     workflow rejects it as late_approval even though the job is now in WAITING_EVENT.
     Whichever of the relay or the client retry delivers first, the premature approval
     must never approve the job."""
-    j = client.create_job("u-pc", idempotency_key="itest-pc-" + uuid.uuid4().hex[:6],
-                          deadline_seconds=120)["body"]["job_id"]
+    j = client.create_job(
+        "u-pc", idempotency_key="itest-pc-" + uuid.uuid4().hex[:6], deadline_seconds=120
+    )["body"]["job_id"]
     _wait(client, j, {"WAITING_EVENT"})
     aid = client.get_job(j)["body"]["pending_approval_id"]
     reg = _registry()
     eid = "pc-" + uuid.uuid4().hex[:8]
     # First (premature) submission, left pending in the outbox with awaiting_approval=0.
-    reg.register_event(eid, j, "approval", {
-                       "decision": "approve", "approval_id": aid}, "",
-                       awaiting_approval=False)
+    reg.register_event(
+        eid,
+        j,
+        "approval",
+        {"decision": "approve", "approval_id": aid},
+        "",
+        awaiting_approval=False,
+    )
     # Client HTTP retry of the SAME event_id, issued now that the job is awaiting.
     # register_event must return the CANONICAL awaiting_approval=False, which the API
     # uses for the signal, so the workflow rejects it.
@@ -577,8 +682,9 @@ def test_premature_approval_client_retry_rejected(client):
     assert s["state"] == "WAITING_EVENT", "premature approval must not approve the job"
     assert s["pending_approval_id"] == aid, "job must still be awaiting its approval"
     rows = [x for x in reg.get_event_deliveries(j) if x["event_id"] == eid]
-    assert rows and rows[-1]["outcome"] == "late_approval", \
+    assert rows and rows[-1]["outcome"] == "late_approval", (
         f"premature approval must be late_approval, got {rows[-1]['outcome'] if rows else 'none'}"
+    )
 
 
 def test_approval_cancel_concurrent_race(client):
@@ -586,8 +692,9 @@ def test_approval_cancel_concurrent_race(client):
     from a barrier and race their HTTP calls). The winner is nondeterministic, but
     there must be EXACTLY one terminal transition (the terminal state is immutable)
     and AT MOST one publication — never both a mutation and a re-run."""
-    j = client.create_job("u1", idempotency_key="itest-race-" + uuid.uuid4().hex[:6],
-                          deadline_seconds=120)["body"]["job_id"]
+    j = client.create_job(
+        "u1", idempotency_key="itest-race-" + uuid.uuid4().hex[:6], deadline_seconds=120
+    )["body"]["job_id"]
     _wait(client, j, {"WAITING_EVENT"})
     aid = client.get_job(j)["body"]["pending_approval_id"]
     barrier = threading.Barrier(2)
@@ -615,7 +722,7 @@ def test_approval_cancel_concurrent_race(client):
     assert fin["state"] in ("SUCCEEDED", "CANCELLED")
     # single immutable terminal transition
     assert st.get("terminal_transitions", 1) == 1
-    assert (1 if st.get("publication") else 0) <= 1  # at most one publication
+    assert bool(st.get("publication")) == (fin["state"] == "SUCCEEDED")
 
 
 def test_race_with_running_step_completion(client):
@@ -623,8 +730,12 @@ def test_race_with_running_step_completion(client):
     RUNNING; timestamps are captured. Regardless of whether the step completes first
     or the cancel wins, there is exactly ONE terminal transition and at most ONE
     publication (a cancelled job never publishes)."""
-    j = client.create_job("u2", idempotency_key="itest-steprace-" + uuid.uuid4().hex[:6],
-                          job_class="long", deadline_seconds=120)["body"]["job_id"]
+    j = client.create_job(
+        "u2",
+        idempotency_key="itest-steprace-" + uuid.uuid4().hex[:6],
+        job_class="long",
+        deadline_seconds=120,
+    )["body"]["job_id"]
     _wait(client, j, {"RUNNING"})  # a step is executing
     t0 = time.time()
     client.cancel(j)  # races the running step's completion
@@ -642,18 +753,23 @@ def test_race_invariants_before_and_after_publish(client):
     publish starts, and cancel AFTER publish starts (point of no return) — there is
     AT MOST one publication and EXACTLY one terminal transition."""
     # Case A: cancel BEFORE publish -> CANCELLED, no publication.
-    jA = client.create_job("u-rA", idempotency_key="itest-ra-" + uuid.uuid4().hex[:6],
-                           deadline_seconds=120)["body"]["job_id"]
+    jA = client.create_job(
+        "u-rA", idempotency_key="itest-ra-" + uuid.uuid4().hex[:6], deadline_seconds=120
+    )["body"]["job_id"]
     _wait(client, jA, {"WAITING_EVENT"})
     client.cancel(jA)  # cancel before any publish starts
     finA = client.wait_for_terminal(jA, timeout=40)
     stA = client.get_job(jA)["body"]
     assert finA["state"] == "CANCELLED"
-    assert stA.get("terminal_transitions", 1) == 1   # exactly one terminal transition
-    assert not stA.get("publication")                # cancel before publish -> 0 pubs
+    assert stA.get("terminal_transitions", 1) == 1  # exactly one terminal transition
+    assert not stA.get("publication")  # cancel before publish -> 0 pubs
     # Case B: cancel racing the already-started publish (point of no return).
-    jB = client.create_job("u-rB", idempotency_key="itest-rb-" + uuid.uuid4().hex[:6],
-                           job_class="long", deadline_seconds=120)["body"]["job_id"]
+    jB = client.create_job(
+        "u-rB",
+        idempotency_key="itest-rb-" + uuid.uuid4().hex[:6],
+        job_class="long",
+        deadline_seconds=120,
+    )["body"]["job_id"]
     stB = _wait(client, jB, {"WAITING_EVENT"})
     client.approve(jB, stB["pending_approval_id"])  # resumes -> starts save+publish
     client.cancel(jB)  # races the publish
@@ -663,12 +779,13 @@ def test_race_invariants_before_and_after_publish(client):
     assert finB["state"] in ("SUCCEEDED", "CANCELLED")
     # exactly one terminal transition
     assert stB2.get("terminal_transitions", 1) == 1
-    assert (1 if stB2.get("publication") else 0) <= 1   # at most one publication
+    assert bool(stB2.get("publication")) == (finB["state"] == "SUCCEEDED")
 
 
 def test_approval_after_cancel_terminal_immutable(client):
-    j = client.create_job("u1", idempotency_key="itest-late-" + uuid.uuid4().hex[:6],
-                          deadline_seconds=120)["body"]["job_id"]
+    j = client.create_job(
+        "u1", idempotency_key="itest-late-" + uuid.uuid4().hex[:6], deadline_seconds=120
+    )["body"]["job_id"]
     _wait(client, j, {"WAITING_EVENT"})
     aid = client.get_job(j)["body"]["pending_approval_id"]
     client.cancel(j)
@@ -681,8 +798,9 @@ def test_approval_after_cancel_terminal_immutable(client):
 def test_first_approval_decision_fixed(client):
     """A rejection arriving after an approval must NOT override the fixed decision
     because the first valid decision sticks."""
-    j = client.create_job("u1", idempotency_key="itest-fd1-" + uuid.uuid4().hex[:6],
-                          deadline_seconds=120)["body"]["job_id"]
+    j = client.create_job(
+        "u1", idempotency_key="itest-fd1-" + uuid.uuid4().hex[:6], deadline_seconds=120
+    )["body"]["job_id"]
     _wait(client, j, {"WAITING_EVENT"})
     aid = client.get_job(j)["body"]["pending_approval_id"]
     client.approve(j, aid, decision="approve")
@@ -693,13 +811,16 @@ def test_first_approval_decision_fixed(client):
     # already terminal; either way it must not override the earlier approval.
     assert r["body"].get("outcome") in ("ignored_decision_fixed", "ignored_terminal"), r
     fin = client.wait_for_terminal(j, timeout=60)
-    assert fin["state"] == "SUCCEEDED", "rejection must not override an earlier approval"
+    assert fin["state"] == "SUCCEEDED", (
+        "rejection must not override an earlier approval"
+    )
 
 
 def test_first_rejection_decision_fixed(client):
     """An approval arriving after a rejection must NOT override it."""
-    j = client.create_job("u1", idempotency_key="itest-fd2-" + uuid.uuid4().hex[:6],
-                          deadline_seconds=120)["body"]["job_id"]
+    j = client.create_job(
+        "u1", idempotency_key="itest-fd2-" + uuid.uuid4().hex[:6], deadline_seconds=120
+    )["body"]["job_id"]
     _wait(client, j, {"WAITING_EVENT"})
     aid = client.get_job(j)["body"]["pending_approval_id"]
     client.approve(j, aid, decision="reject")
@@ -717,15 +838,21 @@ def test_cancel_dispatch_race_durable(client):
     retry (as a resilient client would) completes the cancellation."""
     cancelled = succeeded = 0
     for i in range(8):
-        r = client.create_job("u1", idempotency_key="itest-dr-" + uuid.uuid4().hex[:8] + f"-{i}",
-                              job_class="short")
+        r = client.create_job(
+            "u1",
+            idempotency_key="itest-dr-" + uuid.uuid4().hex[:8] + f"-{i}",
+            job_class="short",
+        )
         jid = r["body"].get("job_id")
         if r["status"] == 202 and jid:
             client.cancel(jid)  # immediate, racing dispatch
             # if the cancel raced the child start and hasn't taken effect yet, a
             # single retry (realistic client behaviour) delivers it durably.
             deadline = time.time() + 5
-            while time.time() < deadline and client.get_job(jid)["body"]["state"] not in TERMINAL:
+            while (
+                time.time() < deadline
+                and client.get_job(jid)["body"]["state"] not in TERMINAL
+            ):
                 time.sleep(0.2)
             if client.get_job(jid)["body"]["state"] not in TERMINAL:
                 client.cancel(jid)
@@ -761,14 +888,18 @@ def test_scheduler_multiple_rollovers(client):
     for batch in range(2):
         _active = []
         for i in range(50):
-            r = client.create_job("u1", idempotency_key=f"itest-ro-{batch}-{uuid.uuid4().hex[:6]}-{i}",
-                                  job_class="short")
+            r = client.create_job(
+                "u1",
+                idempotency_key=f"itest-ro-{batch}-{uuid.uuid4().hex[:6]}-{i}",
+                job_class="short",
+            )
             if r["status"] == 202 and r["body"].get("job_id"):
                 _active.append(r["body"]["job_id"])
         drain_and_roll()  # scheduler drains between batches -> rollover fires
     after = client.load().get("rollover_count", 0)
-    assert after - \
-        before >= 2, f"expected >=2 continue_as_new rollovers, got {after - before}"
+    assert after - before >= 2, (
+        f"expected >=2 continue_as_new rollovers, got {after - before}"
+    )
 
 
 def test_fairness_no_starvation(client):
@@ -778,8 +909,11 @@ def test_fairness_no_starvation(client):
     ids = []
     for u in users:
         for i in range(4):
-            r = client.create_job(u, idempotency_key=f"itest-fair-{u}-{uuid.uuid4().hex[:6]}-{i}",
-                                  job_class="short")
+            r = client.create_job(
+                u,
+                idempotency_key=f"itest-fair-{u}-{uuid.uuid4().hex[:6]}-{i}",
+                job_class="short",
+            )
             if r["status"] == 202 and r["body"].get("job_id"):
                 ids.append(r["body"]["job_id"])
     assert len(ids) >= 9, f"too few fairness jobs admitted: {len(ids)}"
@@ -790,7 +924,11 @@ def test_fairness_no_starvation(client):
         for jid in ids:
             s = client.get_job(jid)["body"]
             states[jid] = s["state"]
-            if s["state"] == "WAITING_EVENT" and jid not in approved and s.get("pending_approval_id"):
+            if (
+                s["state"] == "WAITING_EVENT"
+                and jid not in approved
+                and s.get("pending_approval_id")
+            ):
                 client.approve(jid, s["pending_approval_id"])
                 approved.add(jid)
         if all(states[j] in TERMINAL for j in ids):
@@ -803,8 +941,14 @@ def test_concurrency_limit_respected(client):
     mc = client.load().get("max_concurrency")
     mpu = client.load().get("max_per_user")
     assert mc and mc > 0
-    ids = [client.create_job("u1", idempotency_key="itest-conc-" + uuid.uuid4().hex[:6],
-                             job_class="short")["body"]["job_id"] for _ in range(20)]
+    ids = [
+        client.create_job(
+            "u1",
+            idempotency_key="itest-conc-" + uuid.uuid4().hex[:6],
+            job_class="short",
+        )["body"]["job_id"]
+        for _ in range(20)
+    ]
     deadline = time.time() + 120
     while time.time() < deadline:
         for jid in list(ids):
@@ -838,8 +982,9 @@ def _wait_queued(client, jid, timeout=40):
 def test_approval_to_queued_job_invalid(client):
     mc = client.load().get("max_concurrency")
     _fill_slots(client, mc)  # occupy slots so the next job stays queued
-    j = client.create_job("u1", idempotency_key="itest-queued-" +
-                          uuid.uuid4().hex[:6])["body"]["job_id"]
+    j = client.create_job("u1", idempotency_key="itest-queued-" + uuid.uuid4().hex[:6])[
+        "body"
+    ]["job_id"]
     s = _wait_queued(client, j)
     assert s["state"] == "QUEUED"
     sent = client.approve(j, f"{j}:approval:1")
@@ -852,22 +997,32 @@ def test_deadline_in_queue(client):
     # deadline must fire while still in the scheduler queue.
     mc = client.load().get("max_concurrency")
     _fill_slots(client, mc)
-    j = client.create_job("u1", idempotency_key="itest-dq-" + uuid.uuid4().hex[:6],
-                          job_class="short", deadline_seconds=3)["body"]["job_id"]
-    fin = client.wait_for_terminal(j, timeout=30)
+    j = client.create_job(
+        "u1",
+        idempotency_key="itest-dq-" + uuid.uuid4().hex[:6],
+        job_class="short",
+        deadline_seconds=3,
+    )["body"]["job_id"]
+    fin = client.wait_for_terminal(j, timeout=5)
     assert fin["state"] == "TIMED_OUT"
+    assert not fin["started_iso"]
+    assert fin["error"] == "deadline exceeded in queue"
 
 
 def test_cancel_while_queued(client):
     mc = client.load().get("max_concurrency")
     _fill_slots(client, mc)
-    j = client.create_job("u1", idempotency_key="itest-cq-" +
-                          uuid.uuid4().hex[:6])["body"]["job_id"]
+    j = client.create_job("u1", idempotency_key="itest-cq-" + uuid.uuid4().hex[:6])[
+        "body"
+    ]["job_id"]
     s = _wait_queued(client, j)
     assert s["state"] == "QUEUED"
     r = client.cancel(j)
     assert r["body"].get("outcome") in (
-        "cancelled_while_queued", "cancelled", "cancel_requested")
+        "cancelled_while_queued",
+        "cancelled",
+        "cancel_requested",
+    )
     fin = client.wait_for_terminal(j, timeout=40)
     assert fin["state"] == "CANCELLED"
 
@@ -879,11 +1034,22 @@ def test_many_concurrent_waiting_and_expiry(client):
     Exercises concurrent waiting + deadline-in-queue + fair dispatch together."""
     jobs = []
     for i in range(12):  # will all reach WAITING_EVENT and be approved
-        jobs.append(client.create_job("u1", idempotency_key="itest-cw-" + uuid.uuid4().hex[:6],
-                                      job_class="short")["body"]["job_id"])
+        jobs.append(
+            client.create_job(
+                "u1",
+                idempotency_key="itest-cw-" + uuid.uuid4().hex[:6],
+                job_class="short",
+            )["body"]["job_id"]
+        )
     for i in range(4):  # tight deadlines: expire while queued behind capacity
-        jobs.append(client.create_job("u1", idempotency_key="itest-ce-" + uuid.uuid4().hex[:6],
-                                      job_class="short", deadline_seconds=2)["body"]["job_id"])
+        jobs.append(
+            client.create_job(
+                "u1",
+                idempotency_key="itest-ce-" + uuid.uuid4().hex[:6],
+                job_class="short",
+                deadline_seconds=2,
+            )["body"]["job_id"]
+        )
     deadline_t = time.time() + 60
     while time.time() < deadline_t:
         states = {}
@@ -915,8 +1081,11 @@ def test_queue_limit_rejection(client):
     ql = client.load().get("queue_limit")
     rejected = 0
     for i in range(ql + 20):
-        r = client.create_job("u1", idempotency_key=f"itest-rj-{uuid.uuid4().hex[:8]}-{i}",
-                              job_class="short")
+        r = client.create_job(
+            "u1",
+            idempotency_key=f"itest-rj-{uuid.uuid4().hex[:8]}-{i}",
+            job_class="short",
+        )
         if r["status"] == 429:
             rejected += 1
     assert rejected > 0, "no job was rejected at the queue limit"
@@ -934,8 +1103,14 @@ def test_queue_limit_concurrent_posts(client):
     results = []
 
     def post(i):
-        results.append(client.create_job("u1", idempotency_key=f"itest-ccq-{uuid.uuid4().hex[:8]}-{i}",
-                                         job_class="short"))
+        results.append(
+            client.create_job(
+                "u1",
+                idempotency_key=f"itest-ccq-{uuid.uuid4().hex[:8]}-{i}",
+                job_class="short",
+            )
+        )
+
     threads = [threading.Thread(target=post, args=(i,)) for i in range(n)]
     for t in threads:
         t.start()
@@ -953,12 +1128,14 @@ def test_queue_limit_concurrent_posts(client):
     assert admitted + rejected == n
     # Drain the admitted jobs so later create-based tests start from a clean,
     # non-full scheduler (same reason as test_queue_limit_rejection).
-    assert _drain_active(
-        client), "concurrent queue-limit jobs did not drain before the next test"
+    assert _drain_active(client), (
+        "concurrent queue-limit jobs did not drain before the next test"
+    )
 
 
 # --- API validation: invalid inputs must be rejected with 4xx before any job
 # --- is created or any workflow is started (no stranding in QUEUED, no crash).
+
 
 def test_api_rejects_empty_tenant(client):
     r = client.create_job("", idempotency_key="va-1")
@@ -971,10 +1148,16 @@ def test_api_rejects_bad_job_class(client):
 
 
 def test_api_rejects_bad_max_loop_iterations(client):
-    assert client.create_job("u1", idempotency_key="va-3",
-                             max_loop_iterations=0)["status"] == 422
-    assert client.create_job("u1", idempotency_key="va-4",
-                             max_loop_iterations=21)["status"] == 422
+    assert (
+        client.create_job("u1", idempotency_key="va-3", max_loop_iterations=0)["status"]
+        == 422
+    )
+    assert (
+        client.create_job("u1", idempotency_key="va-4", max_loop_iterations=21)[
+            "status"
+        ]
+        == 422
+    )
 
 
 def test_api_rejects_priority_nonzero(client):
@@ -983,8 +1166,10 @@ def test_api_rejects_priority_nonzero(client):
     r = client.create_job("u1", idempotency_key="va-pri", priority=5)
     assert r["status"] == 422, r
     # priority 0 is accepted
-    assert client.create_job("u1", idempotency_key="va-pri0",
-                             priority=0)["status"] in (200, 202)
+    assert client.create_job("u1", idempotency_key="va-pri0", priority=0)["status"] in (
+        200,
+        202,
+    )
 
 
 def test_admission_replay_authoritative(client):
@@ -1013,17 +1198,31 @@ def test_admission_replay_authoritative(client):
 
 def test_api_rejects_invalid_deadline(client):
     # past deadline -> 422
-    assert client.create_job("u1", idempotency_key="va-5",
-                             deadline_iso="2000-01-01T00:00:00+00:00")["status"] == 422
+    assert (
+        client.create_job(
+            "u1", idempotency_key="va-5", deadline_iso="2000-01-01T00:00:00+00:00"
+        )["status"]
+        == 422
+    )
     # naive (timezone-less) deadline -> 422
-    assert client.create_job("u1", idempotency_key="va-6",
-                             deadline_iso="2026-01-01T00:00:00")["status"] == 422
+    assert (
+        client.create_job(
+            "u1", idempotency_key="va-6", deadline_iso="2026-01-01T00:00:00"
+        )["status"]
+        == 422
+    )
     # malformed -> 422
-    assert client.create_job("u1", idempotency_key="va-7",
-                             deadline_iso="not-a-date")["status"] == 422
+    assert (
+        client.create_job("u1", idempotency_key="va-7", deadline_iso="not-a-date")[
+            "status"
+        ]
+        == 422
+    )
     # negative deadline_seconds -> 422
-    assert client.create_job("u1", idempotency_key="va-8",
-                             deadline_seconds=-1)["status"] == 422
+    assert (
+        client.create_job("u1", idempotency_key="va-8", deadline_seconds=-1)["status"]
+        == 422
+    )
 
 
 def test_api_rejects_bad_event_type(client):
@@ -1036,8 +1235,9 @@ def test_api_rejects_invalid_approval_payload(client):
     r = client.send_event("va-nonexistent", "e2", "approval", {"approval_id": "a"})
     assert r["status"] == 422, r
     # approval with a bad decision -> 422
-    r = client.send_event("va-nonexistent", "e3", "approval",
-                          {"approval_id": "a", "decision": "maybe"})
+    r = client.send_event(
+        "va-nonexistent", "e3", "approval", {"approval_id": "a", "decision": "maybe"}
+    )
     assert r["status"] == 422, r
 
 
@@ -1045,12 +1245,14 @@ def test_cancel_publish_race_point_of_no_return(client):
     """A job that published must end SUCCEEDED; a job
     that ends CANCELLED must never have published. Approve+cancel race -> assert the
     invariant both ways, across several attempts."""
-    assert _drain_active(
-        client), "scheduler did not drain before the publish/cancel race test"
+    assert _drain_active(client), (
+        "scheduler did not drain before the publish/cancel race test"
+    )
     outcomes = set()
     for _ in range(4):
-        j = client.create_job("u1", idempotency_key="itest-pon-" +
-                              uuid.uuid4().hex[:8])["body"]["job_id"]
+        j = client.create_job(
+            "u1", idempotency_key="itest-pon-" + uuid.uuid4().hex[:8]
+        )["body"]["job_id"]
         _wait(client, j, {"WAITING_EVENT"})
         aid = client.get_job(j)["body"]["pending_approval_id"]
         client.approve(j, aid)  # starts save+publish
@@ -1070,10 +1272,12 @@ def test_cancel_publish_race_point_of_no_return(client):
 def test_cancel_after_publish_is_ignored(client):
     """Once the publication side effect has committed
     (published=True), a cancel must not turn the outcome into CANCELLED."""
-    assert _drain_active(
-        client), "scheduler did not drain before the publish-after test"
-    j = client.create_job("u1", idempotency_key="itest-ap-" +
-                          uuid.uuid4().hex[:8])["body"]["job_id"]
+    assert _drain_active(client), (
+        "scheduler did not drain before the publish-after test"
+    )
+    j = client.create_job("u1", idempotency_key="itest-ap-" + uuid.uuid4().hex[:8])[
+        "body"
+    ]["job_id"]
     _wait(client, j, {"WAITING_EVENT"})
     aid = client.get_job(j)["body"]["pending_approval_id"]
     client.approve(j, aid)
@@ -1095,14 +1299,18 @@ def test_duplicate_cancel(client):
     cancel_requested (or cancelled_while_queued), the job is cancelled exactly once
     with no publication, and any later cancel (same or fresh event_id) to the now
     terminal job is ignored_terminal — never blindly replaced with 'cancelled'."""
-    assert _drain_active(
-        client), "scheduler did not drain before the duplicate-cancel test"
-    j = client.create_job("u1", idempotency_key="itest-dc-" +
-                          uuid.uuid4().hex[:8])["body"]["job_id"]
+    assert _drain_active(client), (
+        "scheduler did not drain before the duplicate-cancel test"
+    )
+    j = client.create_job("u1", idempotency_key="itest-dc-" + uuid.uuid4().hex[:8])[
+        "body"
+    ]["job_id"]
     _wait(client, j, {"WAITING_EVENT"})
     r1 = client.send_event(j, "cancel-dup-1", "cancel", {})
     assert r1["body"].get("outcome") in (
-        "cancel_requested", "cancelled_while_queued"), r1
+        "cancel_requested",
+        "cancelled_while_queued",
+    ), r1
     fin = client.wait_for_terminal(j, timeout=40)
     assert fin["state"] == "CANCELLED"
     assert not fin.get("publication")
@@ -1119,10 +1327,12 @@ def test_duplicate_cancel(client):
 def test_terminal_state_immutable_no_mutation(client):
     """After a terminal state, every late event is ignored_terminal; the state never
     changes and terminal_transitions stays exactly 1."""
-    assert _drain_active(
-        client), "scheduler did not drain before the terminal-immutability test"
-    j = client.create_job("u1", idempotency_key="itest-ti-" +
-                          uuid.uuid4().hex[:8])["body"]["job_id"]
+    assert _drain_active(client), (
+        "scheduler did not drain before the terminal-immutability test"
+    )
+    j = client.create_job("u1", idempotency_key="itest-ti-" + uuid.uuid4().hex[:8])[
+        "body"
+    ]["job_id"]
     _wait(client, j, {"WAITING_EVENT"})
     aid = client.get_job(j)["body"]["pending_approval_id"]
     client.approve(j, aid)
@@ -1164,15 +1374,23 @@ def test_waiting_jobs_count_toward_queue_limit(client):
     assert client.load().get("queued_total", 0) == 0  # the queue itself is empty
     # Submit well past the limit; only ql - mc can be admitted, rest must 429.
     n = ql + 20
-    results = [client.create_job("u1", idempotency_key=f"itest-wl-{uuid.uuid4().hex[:8]}-{i}",
-                                 job_class="short") for i in range(n)]
+    results = [
+        client.create_job(
+            "u1",
+            idempotency_key=f"itest-wl-{uuid.uuid4().hex[:8]}-{i}",
+            job_class="short",
+        )
+        for i in range(n)
+    ]
     codes = [r["status"] for r in results]
     assert all(c in (202, 429) for c in codes), f"unexpected statuses: {set(codes)}"
     rejected = codes.count(429)
     # Because the mc waiting jobs already count toward the limit, at least 20+mc
     # submissions must be rejected (a queue-only limit would reject only ~20).
-    assert rejected >= 20, f"expected >= 20 rejections from waiting jobs, got {rejected}"
-    assert client.load().get("active_total", 0) <= ql, "active non-terminal workload exceeded queue limit"
+    assert rejected == 20 + mc
+    assert client.load().get("active_total", 0) <= ql, (
+        "active non-terminal workload exceeded queue limit"
+    )
 
 
 def test_bounded_history_continue_as_new(client):
@@ -1180,12 +1398,17 @@ def test_bounded_history_continue_as_new(client):
     adding terminal transitions, or publishing more than once."""
     # The previous test deliberately fills the scheduler; drain it so this job is
     # actually admitted and dispatched to RUNNING.
-    assert _drain_active(
-        client), "scheduler did not drain before the bounded-history test"
+    assert _drain_active(client), (
+        "scheduler did not drain before the bounded-history test"
+    )
     # A fresh job with a long deadline so it stays RUNNING long enough to absorb a
     # burst of events (the suite runs with MAX_EVENTS_PER_JOB=8).
-    j = client.create_job("u-bh", idempotency_key="itest-bh-" + uuid.uuid4().hex[:6],
-                          job_class="long", deadline_seconds=120)["body"]["job_id"]
+    j = client.create_job(
+        "u-bh",
+        idempotency_key="itest-bh-" + uuid.uuid4().hex[:6],
+        job_class="long",
+        deadline_seconds=120,
+    )["body"]["job_id"]
     _wait(client, j, {"RUNNING"})
     run_before = client.get_job(j)["body"].get("run_id", "")
     # Burst of many DISTINCT events (well past MAX_EVENTS_PER_JOB=8) to force at
@@ -1236,4 +1459,5 @@ def test_rejected_job_never_rerun(client):
     assert repost["body"].get("terminal") is True
     assert client.get_job(rejected_jid)["body"]["state"] == "REJECTED"
     assert not client.get_job(rejected_jid)["body"].get(
-        "publication")  # never published
+        "publication"
+    )  # never published

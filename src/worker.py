@@ -27,8 +27,9 @@ async def main() -> None:
     activities.configure(
         registry,
         coverage_rate=float(os.environ.get("COVERAGE_RATE", "0.0")),
-        simulate_lost_ack=bool(os.environ.get(
-            "SIMULATE_LOST_ACK", "0") in ("1", "true")),
+        simulate_lost_ack=bool(
+            os.environ.get("SIMULATE_LOST_ACK", "0") in ("1", "true")
+        ),
         transient_plan=_transient_plan(),
         permanent_step=os.environ.get("PERMANENT_STEP"),
         sync_pause_step=os.environ.get("SYNC_PAUSE_STEP"),
@@ -58,6 +59,7 @@ async def main() -> None:
 
         Path(ready_file).write_text(str(time.time()))
     await worker.run()
+
 
 if __name__ == "__main__":
     asyncio.run(main())
