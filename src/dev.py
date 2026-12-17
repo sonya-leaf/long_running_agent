@@ -139,7 +139,8 @@ def main():
                 _demo(client, args.demo, args.topic)
                 return
             print(
-                f"Temporal UI http://127.0.0.1:{args.temporal_port + 1000} · Ctrl+C to stop",
+                f"Temporal UI http://127.0.0.1:{args.temporal_port + 1000} "
+                "· Ctrl+C to stop",
                 flush=True,
             )
             while all(p.poll() is None for p in (temporal, worker.proc, api.proc)):

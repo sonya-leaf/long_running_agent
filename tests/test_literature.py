@@ -78,7 +78,10 @@ def test_empty_evidence_is_a_summary_not_a_hypothesis():
 def test_review_rejects_fabricated_paper_ids():
     class Real:
         async def _chat(self, *args):
-            return '{"action":"summarize","reason":"ok","notes":[{"id":"fake","relevant":true,"summary":"x"}]}'
+            return (
+                '{"action":"summarize","reason":"ok",'
+                '"notes":[{"id":"fake","relevant":true,"summary":"x"}]}'
+            )
 
     with pytest.raises(TransientError, match="exactly the supplied"):
         asyncio.run(execute(Real(), "review_papers", "topic", {"papers": []}))
@@ -147,3 +150,34 @@ def test_summary_prompt_contains_exact_citation_allowlist():
     assert "form [p1]" in llm.system
     assert "any other square-bracketed text" in llm.system
     assert "p2" not in llm.system
+
+
+@pytest.mark.parametrize("code", [429, 503, 401])
+def test_partial_search_keeps_evidence_only_on_transient_error(monkeypatch, code):
+    import httpx
+
+    from src.agent import ArxivSearchTool, PermanentError
+
+    xml = """<feed xmlns="http://www.w3.org/2005/Atom">
+      <entry><id>https://arxiv.org/abs/1234.56789v1</id><title>Paper</title></entry>
+    </feed>"""
+    tool = ArxivSearchTool(rate_limit_seconds=0)
+    codes = iter([200, code])
+
+    async def get(url, params):
+        return httpx.Response(next(codes), text=xml, request=httpx.Request("GET", url))
+
+    async def abstract_only(paper):
+        paper.text_source = "abstract_only"
+
+    monkeypatch.setattr(tool, "_get", get)
+    monkeypatch.setattr(tool, "_attach_pdf_text", abstract_only)
+    search = tool.search("topic", 1, 0, ["initial", "followup", "unused"])
+    if code == 401:
+        with pytest.raises(PermanentError, match="HTTP 401"):
+            asyncio.run(search)
+    else:
+        papers = asyncio.run(search)
+        assert len(papers) == 1
+        assert papers[0].id == "1234.56789v1"
+        assert f"HTTP {code}" in papers[0].retrieval_warning

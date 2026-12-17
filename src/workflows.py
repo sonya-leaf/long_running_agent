@@ -242,6 +242,7 @@ class ResearchJobWorkflow:
                     "title": p.title,
                     "authors": p.authors,
                     "text_source": p.text_source,
+                    "retrieval_warning": p.retrieval_warning,
                     "source_url": p.source_url,
                 }
                 for p in self.papers
@@ -373,7 +374,7 @@ class ResearchJobWorkflow:
                         seconds=self._cfg().default_deadline_seconds
                     )
             except ValueError:
-                # A malformed deadline must not crash the workflow; fall back to default.
+                # Use the recorded default for malformed legacy deadlines.
                 self._deadline = _now() + timedelta(
                     seconds=self._cfg().default_deadline_seconds
                 )
@@ -890,7 +891,7 @@ class SchedulerWorkflow:
         expired = [
             jid for jid in self.pending_ids if self.deadline_by_job.get(jid, now) <= now
         ]
-        # Deterministic order: oldest enqueued first, then job_id (stable across replay).
+        # Break equal enqueue times by job ID to keep replay deterministic.
         expired.sort(key=lambda jid: (self.enqueued_at.get(jid, now), jid))
         for jid in expired:
             user = self.job_user.get(jid)

@@ -10,7 +10,10 @@ STRUCTURED_LOG = DATA_DIR / "structured.log"
 
 def correlate(job_id: str, step: str, attempt: int, event_id: str, detail: str) -> None:
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
-    line = f"{time.time():.3f}\tjob={job_id}\tstep={step}\tattempt={attempt}\tevent={event_id}\t{detail}\n"
+    line = (
+        f"{time.time():.3f}\tjob={job_id}\tstep={step}\tattempt={attempt}"
+        f"\tevent={event_id}\t{detail}\n"
+    )
     with open(LOG_FILE, "a", encoding="utf-8") as f:
         f.write(line)
 
@@ -190,7 +193,7 @@ def event_metrics(
         "deduplicated_events": deduplicated_events,  # workflow-level dedup count
         "late": late,
         "invalid": invalid,
-        "terminal_events": terminal_events,  # deliveries that arrived after terminal state
+        "terminal_events": terminal_events,
         "cancelled_while_queued": by_outcome.get("cancelled_while_queued", 0),
         "redeliveries": redeliveries,  # delivery-log redeliveries (attempt > 1)
         # Terminal-state changes beyond the single legitimate transition.

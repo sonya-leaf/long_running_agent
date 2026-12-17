@@ -27,6 +27,8 @@ let displayed = null;
 let listKey = "";
 let revision = 0;
 let retryKey = crypto.randomUUID();
+const pendingEvents = new Map();
+let previousJob = selected;
 let busy = false;
 
 function message(id, text = "") {
@@ -93,6 +95,7 @@ function showJobs() {
 
 function select(id) {
   if (busy) return;
+  if (selected) previousJob = selected;
   selected = id;
   revision++;
   displayed = null;
@@ -138,7 +141,8 @@ function showStatus(job, row, report) {
   for (const el of document.querySelectorAll("[data-action]")) {
     el.hidden = el.dataset.action === "cancel"
       ? !active(job.state) || job.cancel_requested || job.phase === "publish"
-      : !job.awaiting_approval || !report;
+      : !job.awaiting_approval || !report || job.cancel_requested;
+    if (!active(job.state)) pendingEvents.delete(job.job_id + ":" + el.dataset.action);
   }
 }
 
@@ -225,19 +229,23 @@ $("create").onsubmit = event => {
 document.querySelectorAll("[data-action]").forEach(el => {
   el.onclick = () => perform(async () => {
     const action = el.dataset.action;
-    const event = {event_id: crypto.randomUUID(), event_type: "cancel", payload: {}};
+    // Keep the original ID if the response is lost after the API accepted it.
+    const key = displayed.job_id + ":" + action;
+    const event = {event_id: pendingEvents.get(key) || crypto.randomUUID(), event_type: "cancel", payload: {}};
+    pendingEvents.set(key, event.event_id);
     if (action !== "cancel") {
       event.event_type = "approval";
       event.payload = {approval_id: displayed.pending_approval_id, decision: action};
     }
     const result = await request("/jobs/" + displayed.job_id + "/events", event);
+    pendingEvents.delete(key);
     if (result.outcome.startsWith("ignored") || result.outcome === "late_approval") {
       throw new Error("The job changed before this decision arrived. Check its current status.");
     }
   });
 });
 $("new").onclick = () => { $("create").reset(); select(""); };
-$("back").onclick = () => select(rows[0].job_id);
+$("back").onclick = () => select(rows.find(row => row.job_id === previousJob)?.job_id || rows[0].job_id);
 $("filter").onchange = showJobs;
 $("example").onclick = () => {
   $("topic").value = $("topic").placeholder;

@@ -58,9 +58,7 @@ class CreateJobRequest(BaseModel):
     def _priority_only_zero(cls, v: int) -> int:
         # Reject unsupported priorities instead of silently ignoring them.
         if v != 0:
-            raise ValueError(
-                "priority must be 0 (higher-priority scheduling is not implemented; rejected rather than silently ignored)"
-            )
+            raise ValueError("priority must be 0 for equal-priority scheduling")
         return v
 
     @field_validator("deadline_iso")

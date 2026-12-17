@@ -189,6 +189,7 @@ class ArxivSearchTool:
         query_list = queries or [request]
         papers: dict[str, models.Paper] = {}
         per_query = max(1, math.ceil(self.max_results / len(query_list)))
+        warning = ""
         for raw_query in query_list:
             q = self._safe_query(raw_query)
             if not q:
@@ -201,11 +202,24 @@ class ArxivSearchTool:
             try:
                 async with self._rate_lock:
                     await self._respect_api_rate_limit()
-                resp = await self._get(self.API, params)
-                resp.raise_for_status()
-            except Exception as e:
-                # Network / 408 / 429 / 5xx are transient; other 4xx are permanent.
-                raise classify_http_error(e)(f"arxiv search failed: {e}") from e
+                    try:
+                        resp = await self._get(self.API, params)
+                        resp.raise_for_status()
+                    finally:
+                        self._last_api_request = asyncio.get_running_loop().time()
+            except Exception as exc:
+                error = classify_http_error(exc)
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                detail = f"HTTP {status}" if status else type(exc).__name__
+                if status == 429 and self.rate_limit_seconds:
+                    self._last_api_request += 15
+                if error is PermanentError or not papers:
+                    raise error(f"arXiv search failed ({detail})") from exc
+                # Preserve usable results without silently claiming full coverage.
+                warning = (
+                    f"Search stopped early after a temporary arXiv error ({detail})."
+                )
+                break
             for paper in self._parse(resp.text):
                 papers.setdefault(paper.id, paper)
         selected = list(papers.values())[: self.max_results]
@@ -213,6 +227,7 @@ class ArxivSearchTool:
         # the reviewer can derive evidence attributes rather than guessing them from
         # search metadata. A per-paper failure degrades honestly to abstract-only.
         for paper in selected:
+            paper.retrieval_warning = warning
             await self._attach_pdf_text(paper)
         return selected
 

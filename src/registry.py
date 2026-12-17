@@ -99,8 +99,10 @@ class JobRegistry:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
                 cur = self._conn.execute(
-                    "INSERT OR IGNORE INTO jobs (job_id, idempotency_key, tenant_id, job_class, priority, "
-                    "created_iso, deadline_iso, status, spec_json) VALUES (?,?,?,?,?,?,?,?,?)",
+                    "INSERT OR IGNORE INTO jobs (job_id, idempotency_key, "
+                    "tenant_id, job_class, priority, "
+                    "created_iso, deadline_iso, status, "
+                    "spec_json) VALUES (?,?,?,?,?,?,?,?,?)",
                     (
                         spec["job_id"],
                         key,
@@ -230,17 +232,15 @@ class JobRegistry:
     ) -> int:
         """Record one event delivery and return its delivery-log row id.
 
-        The `events` table is keyed by globally unique event_id. `event_deliveries` is an
-        append-only log with one row per delivery, so the same event_id delivered
-        twice yields one dedup row and two delivery rows (one redelivery). The
-        dedup delivery_count always equals the number of delivery-log rows for that
-        event_id (callers may UPDATE a row's outcome via update_delivery_outcome).
+        Each event ID has a single identity row. Repeated deliveries append
+        attempts to the delivery log and increment the identity row's counter.
         """
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
                 self._conn.execute(
-                    "INSERT OR IGNORE INTO events (event_id, job_id, event_type, payload, received_iso, outcome, delivery_count) "
+                    "INSERT OR IGNORE INTO events (event_id, job_id, event_type, "
+                    "payload, received_iso, outcome, delivery_count) "
                     "VALUES (?,?,?,?,?,?,0)",
                     (
                         event_id,
@@ -266,7 +266,8 @@ class JobRegistry:
         log's outcome in sync without re-counting the delivery."""
         with self._lock, self._conn:
             self._conn.execute(
-                "UPDATE event_deliveries SET outcome=? WHERE id=? AND outcome='delivering'",
+                "UPDATE event_deliveries SET outcome=? "
+                "WHERE id=? AND outcome='delivering'",
                 (outcome, delivery_id),
             )
             self._conn.execute(
@@ -289,14 +290,10 @@ class JobRegistry:
         Concurrent calls are serialized. Conflicting envelopes are rejected before
         signaling, and approval eligibility is reused on redelivery.
 
-        Returns (status, delivery_id, prev_outcome, awaiting_approval):
-          - ('new', delivery_id, None, aa)        first delivery; caller should deliver
-          - ('redelivery', delivery_id, prev, aa) identical envelope already registered;
-                                                  caller delivers ONLY if prev == 'delivering'
-                                                  (a pending, unconfirmed delivery); otherwise
-                                                  it is a durable dedup and NOT re-signaled
-          - ('conflict_cross_job', None, None, None)      event_id bound to another job
-          - ('conflict_envelope_mismatch', None, None, None)  same job but a different envelope
+        Return (status, delivery_id, previous_outcome, awaiting_approval).
+        Signal a new event or an unconfirmed redelivery. A confirmed duplicate
+        reuses its outcome. Reusing an ID across jobs or changing the envelope
+        returns a conflict with no new delivery.
         """
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
@@ -322,7 +319,8 @@ class JobRegistry:
                         else bool(row["awaiting_approval"])
                     )
                     prev = self._conn.execute(
-                        "SELECT outcome FROM event_deliveries WHERE event_id=? ORDER BY id DESC LIMIT 1",
+                        "SELECT outcome FROM event_deliveries WHERE "
+                        "event_id=? ORDER BY id DESC LIMIT 1",
                         (event_id,),
                     ).fetchone()
                     prev_outcome = prev["outcome"] if prev else None
@@ -340,7 +338,8 @@ class JobRegistry:
                     self._conn.commit()
                     return ("redelivery", did, prev_outcome, canonical)
                 self._conn.execute(
-                    "INSERT INTO events (event_id, job_id, event_type, payload, received_iso, outcome, delivery_count, awaiting_approval) "
+                    "INSERT INTO events (event_id, job_id, event_type, payload, "
+                    "received_iso, outcome, delivery_count, awaiting_approval) "
                     "VALUES (?,?,?,?,?,?,0,?)",
                     (
                         event_id,
@@ -403,7 +402,8 @@ class JobRegistry:
         """Total number of extra deliveries beyond the first for each event_id."""
         with self._lock:
             row = self._conn.execute(
-                "SELECT COALESCE(SUM(CASE WHEN delivery_count > 1 THEN delivery_count - 1 ELSE 0 END), 0) AS n FROM events"
+                "SELECT COALESCE(SUM(CASE WHEN delivery_count > 1 THEN "
+                "delivery_count - 1 ELSE 0 END), 0) AS n FROM events"
             ).fetchone()
             return int(row["n"])
 
@@ -417,9 +417,11 @@ class JobRegistry:
                 ).fetchone()
                 tenant = row["tenant_id"] if row else ""
                 self._conn.execute(
-                    "INSERT INTO job_work (job_id, tenant_id, work_seconds, attempts) VALUES (?,?,?,1) "
+                    "INSERT INTO job_work (job_id, tenant_id, "
+                    "work_seconds, attempts) VALUES (?,?,?,1) "
                     "ON CONFLICT(job_id) DO UPDATE SET "
-                    "work_seconds = work_seconds + excluded.work_seconds, attempts = attempts + 1",
+                    "work_seconds = work_seconds + excluded.work_seconds, "
+                    "attempts = attempts + 1",
                     (job_id, tenant, seconds),
                 )
                 self._conn.commit()
@@ -443,7 +445,8 @@ class JobRegistry:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
                 cur = self._conn.execute(
-                    "INSERT OR IGNORE INTO publications (publication_id, content, created_at) VALUES (?,?,?)",
+                    "INSERT OR IGNORE INTO publications (publication_id, "
+                    "content, created_at) VALUES (?,?,?)",
                     (publication_id, content, created_at),
                 )
                 self._conn.commit()
@@ -489,7 +492,8 @@ def read_work_totals(db_path: Path) -> dict:
     conn = sqlite3.connect(str(db_path), timeout=10)
     try:
         rows = conn.execute(
-            "SELECT tenant_id, SUM(work_seconds) AS w, SUM(attempts) AS a FROM job_work GROUP BY tenant_id"
+            "SELECT tenant_id, SUM(work_seconds) AS w, SUM(attempts) "
+            "AS a FROM job_work GROUP BY tenant_id"
         ).fetchall()
         return {
             r[0]: {"work_seconds": r[1] or 0.0, "attempts": r[2] or 0} for r in rows

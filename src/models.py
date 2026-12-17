@@ -37,8 +37,8 @@ def as_obj(value, cls):
 
 
 class JobClass(StrEnum):
-    SHORT = "short"  # ~1s of total step time
-    LONG = "long"  # ~10s of total step time
+    SHORT = "short"
+    LONG = "long"
 
 
 class EventType(StrEnum):
@@ -223,6 +223,7 @@ class Paper:
     source_url: str = ""
     paper_text: str = ""
     text_source: str = ""
+    retrieval_warning: str = ""
 
 
 @dataclass

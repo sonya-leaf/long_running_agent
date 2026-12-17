@@ -23,7 +23,20 @@ async function run() {
   };
   w.AbortSignal = AbortSignal;
   w.matchMedia = () => ({ matches: false });
-  w.fetch = (path, opts) => fetch(new URL(path, url), opts);
+  const creationKeys = [];
+  w.fetch = async (path, opts) => {
+    const response = await fetch(new URL(path, url), opts);
+    if (path === "/jobs" && opts.method === "POST") {
+      creationKeys.push(JSON.parse(opts.body).idempotency_key);
+      if (creationKeys.length === 1) {
+        assert.equal(response.status, 202);
+        await response.text();
+        throw Error("Simulated lost response");
+      }
+      if (creationKeys.length === 2) assert.equal(response.status, 200);
+    }
+    return response;
+  };
   try {
     w.eval(await (await fetch(url + "/static/app.js")).text());
     await wait(() => get("mode").textContent === "Simulator", "connected");
@@ -33,6 +46,11 @@ async function run() {
       assert.ok(get("topic").value);
       get("topic").value += " <b>example</b>";
       get("create").requestSubmit();
+      if (action === "approve") {
+        await wait(() => !get("error").hidden, "lost response");
+        assert.match(get("error").textContent, /Simulated lost response/);
+        get("create").requestSubmit();
+      }
       const button = w.document.querySelector('[data-action="' + action + '"]');
       await wait(() => !get("detail").hidden && !button.hidden && !button.disabled, "action available");
       assert.equal(get("title").querySelector("b"), null);
@@ -46,6 +64,9 @@ async function run() {
       }
       console.log(action, expected);
     }
+    assert.equal(creationKeys.length, 4);
+    assert.equal(creationKeys[0], creationKeys[1]);
+    assert.equal(new Set(creationKeys).size, 3);
     get("filter").value = "closed";
     get("filter").dispatchEvent(new w.Event("change"));
     assert.ok(get("list").querySelectorAll(".job").length >= 3);

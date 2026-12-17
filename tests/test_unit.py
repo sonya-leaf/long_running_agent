@@ -194,7 +194,7 @@ def test_register_event_awaiting_approval_canonical_on_redelivery(tmp_path):
 
 
 class _FakeTemporalClient:
-    """Minimal stand-in for the outbox relay: controllable try_signal / get_event_result."""
+    """A controllable outbox relay for testing confirmation and retry."""
 
     def __init__(self, delivered=True, raises=False, outcome=None):
         self._delivered = delivered
@@ -370,7 +370,7 @@ def test_scheduler_deadline_of_fallback(monkeypatch):
     monkeypatch.setattr(workflows, "_now", lambda: fixed)
     wf = workflows.SchedulerWorkflow()
     wf.wcfg = models.WorkflowConfig(default_deadline_seconds=30)
-    # A malformed deadline falls back to the durable default instead of crashing/stranding.
+    # Use the durable default for a malformed deadline.
     bad = models.JobSpec(job_id="j", tenant_id="u", deadline_iso="not-a-date")
     dl = wf._deadline_of(bad)
     assert dl == fixed + timedelta(seconds=30)
@@ -1082,7 +1082,7 @@ def test_scheduler_signal_deferral_and_user_recovery(monkeypatch):
 def test_bounded_event_state():
     """MAX_EVENTS_PER_JOB caps seen_events and
     event_results so an unbounded event stream does not grow history without limit,
-    while cancellation (a durable side effect) and redelivery still work past the cap."""
+    while cancellation and redelivery still work past the cap."""
     import asyncio as _asyncio
 
     wf = object.__new__(workflows.ResearchJobWorkflow)
@@ -1112,7 +1112,7 @@ def test_bounded_event_state():
     assert len(wf.event_results) <= 3
     assert "e9" in wf.seen_events and "e0" not in wf.seen_events
 
-    # cancellation still works after the cap (durable side effect, not a recorded result)
+    # Cancellation still works after reaching the cap.
     wf.cancel_requested = False
     _asyncio.run(
         wf.submit_event(

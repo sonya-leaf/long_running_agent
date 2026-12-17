@@ -388,7 +388,7 @@ def test_event_redelivery_after_failure_consistent(client):
 def test_durable_dedup_confirmed_redelivery(client):
     """A confirmed event_id is deduplicated on redelivery,
     even though the workflow's in-memory dedup set is bounded/evicted — the registry
-    is the durable source of truth across the whole job lifetime (incl. continue_as_new)."""
+    keeps the identity across continue-as-new."""
     j = client.create_job(
         "u-dd", idempotency_key="itest-dd-" + uuid.uuid4().hex[:6], deadline_seconds=120
     )["body"]["job_id"]
@@ -579,7 +579,7 @@ def test_outbox_auto_delivery_before_signal(client):
     aid = client.get_job(j)["body"]["pending_approval_id"]
     reg = _registry()
     eid = "ob1-" + uuid.uuid4().hex[:8]
-    # simulate crash-before-signal: delivery durable in SQLite as 'delivering', never sent
+    # Simulate a crash after registration but before signaling.
     reg.log_event(
         eid,
         j,
@@ -609,7 +609,7 @@ def test_outbox_auto_delivery_after_signal_before_save(client):
     r = client.approve(j, aid, event_id=eid)
     assert r["status"] in (200, 202)
     assert client.wait_for_terminal(j, timeout=60)["state"] == "SUCCEEDED"
-    # simulate crash-after-signal-before-save: flip the confirmed delivery back to pending
+    # Simulate a crash between signaling and confirming the delivery.
     reg = _registry()
     rows = [x for x in reg.get_event_deliveries(j) if x["event_id"] == eid]
     reg.update_delivery_outcome(rows[-1]["id"], "delivering")
@@ -650,7 +650,7 @@ def test_premature_approval_outbox_relay_rejected(client):
     assert s["pending_approval_id"] == aid, "job must still be awaiting its approval"
     rows = [x for x in reg.get_event_deliveries(j) if x["event_id"] == eid]
     assert rows and rows[-1]["outcome"] == "late_approval", (
-        f"premature approval must be confirmed late_approval, got {rows[-1]['outcome'] if rows else 'none'}"
+        f"Expected late_approval, got {rows[-1]['outcome'] if rows else 'none'}"
     )
 
 
@@ -688,7 +688,7 @@ def test_premature_approval_client_retry_rejected(client):
     assert s["pending_approval_id"] == aid, "job must still be awaiting its approval"
     rows = [x for x in reg.get_event_deliveries(j) if x["event_id"] == eid]
     assert rows and rows[-1]["outcome"] == "late_approval", (
-        f"premature approval must be late_approval, got {rows[-1]['outcome'] if rows else 'none'}"
+        f"Expected late_approval, got {rows[-1]['outcome'] if rows else 'none'}"
     )
 
 

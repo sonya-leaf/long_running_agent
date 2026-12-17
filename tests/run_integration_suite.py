@@ -88,9 +88,7 @@ def main():
                 f"\nCLEANUP OK: 0 running workflows remain on task queue {task_queue}"
             )
         else:
-            print(
-                f"\nCLEANUP FAILED: {leftover} running workflows remain on task queue {task_queue}"
-            )
+            print(f"\nCleanup failed. {leftover} workflows remain on {task_queue}.")
             code = 2 if code == 0 else code
         if code == 0:
             shutil.rmtree(data_dir, ignore_errors=True)
