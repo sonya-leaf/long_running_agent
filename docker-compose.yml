@@ -23,9 +23,9 @@ x-app: &app
     HARNESS_FORCE_MOCK: ${HARNESS_FORCE_MOCK:-1}
     SEARCH_PROVIDER: ${SEARCH_PROVIDER:-mock}
     LLM_PROVIDER: ${LLM_PROVIDER:-mock}
-    LLM_API_KEY: ${LLM_API_KEY:-}
     LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
     LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com}
+    POLICY: ${POLICY:-fair}
     MAX_CONCURRENCY: ${MAX_CONCURRENCY:-4}
     MAX_PER_USER: ${MAX_PER_USER:-2}
     QUEUE_LIMIT: ${QUEUE_LIMIT:-40}
@@ -45,7 +45,7 @@ services:
     # Dev server with a file-backed store so workflow history (the authoritative job
     # state) survives `docker compose restart`. Override TEMPORAL_IMAGE to use a
     # registry mirror.
-    image: ${TEMPORAL_IMAGE:-temporalio/temporal:1.32.2}
+    image: ${TEMPORAL_IMAGE:-temporalio/temporal:1.10.1}
     command:
       - server
       - start-dev
@@ -56,12 +56,12 @@ services:
       - --ui-port
       - "8233"
       - --db-filename
-      - /data/temporal.db
+      - /home/temporal/temporal.db
     ports:
-      - "7233:7233"   # gRPC API used by the app and by the temporal CLI
-      - "8233:8233"   # web UI: http://localhost:8233
+      - "127.0.0.1:7233:7233"   # gRPC API used by the app and by the temporal CLI
+      - "127.0.0.1:8233:8233"   # web UI: http://localhost:8233
     volumes:
-      - temporal-data:/data
+      - temporal-data:/home/temporal
     healthcheck:
       test: ["CMD", "temporal", "operator", "cluster", "health", "--address", "127.0.0.1:7233"]
       interval: 5s
@@ -74,9 +74,9 @@ services:
     <<: *app
     command: ["python", "-m", "src.api_server"]
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     healthcheck:
-      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), 2).close()"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/load', timeout=4).close()"]
       interval: 10s
       timeout: 5s
       retries: 12
@@ -85,6 +85,9 @@ services:
   worker:
     <<: *app
     command: ["python", "-m", "src.worker"]
+    environment:
+      <<: *app-env
+      LLM_API_KEY: ${LLM_API_KEY:-}
 
 volumes:
   # Fixed names so plain `docker run` (scripts/docker_stack.sh) and Compose share

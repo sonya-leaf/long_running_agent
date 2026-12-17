@@ -6,10 +6,9 @@ import sys
 import uuid
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+from src import runner
 
-from src import runner  # noqa: E402
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def main():

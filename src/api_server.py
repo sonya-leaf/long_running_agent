@@ -8,10 +8,12 @@ import os
 import uuid
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from weakref import WeakValueDictionary
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
 
 from . import config, metrics, models
 from .registry import JobRegistry
@@ -57,6 +59,15 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Research Agent Harness", lifespan=lifespan)
+
+
+STATIC_DIR = Path(__file__).with_name("static")
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.get("/", include_in_schema=False)
+async def dashboard():
+    return FileResponse(STATIC_DIR / "index.html")
 
 
 def _now_iso() -> str:
@@ -258,7 +269,11 @@ async def read_report(job_id: str):
 
 @app.get("/jobs")
 async def list_jobs():
-    return app.state.registry.list_all()
+    rows = app.state.registry.list_all()
+    for row in rows:
+        row["request"] = _spec_from_row(row).request
+        row.pop("spec_json", None)
+    return rows
 
 
 @app.post("/jobs/{job_id}/events")
@@ -395,7 +410,11 @@ async def load():
     snap = await app.state.temporal.scheduler_load()
     if snap is None:
         raise HTTPException(404, "scheduler not running")
-    return snap
+    return {
+        **snap,
+        "llm_provider": config.SETTINGS.llm_provider,
+        "search_provider": config.SETTINGS.search_provider,
+    }
 
 
 def _row_to_status(row: dict) -> dict:
