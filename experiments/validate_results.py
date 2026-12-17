@@ -4,7 +4,7 @@ import csv
 import hashlib
 import json
 from datetime import datetime
-from math import isclose
+from math import isclose, isfinite
 
 from src.metrics import compute_metrics, pct, summarize_attempts
 
@@ -202,7 +202,8 @@ def validate_snapshots(run: dict, rows: list[dict]) -> None:
         len(rows) >= 4 and not run["concurrency_violations"],
         f"{name} missing or invalid samples",
     )
-    previous = -1
+    previous = 0.0
+    counters = (0, 0, 0)
     for line, row in enumerate(rows, start=2):
         where = f"{name} line {line}"
         queued, running, waiting, active = (
@@ -220,8 +221,23 @@ def validate_snapshots(run: dict, rows: list[dict]) -> None:
             and queued + running + waiting == active <= run["queue_limit"],
             f"{where} admission accounting",
         )
-        check(float(row["t"]) >= previous, f"{where} out of order")
-        previous = float(row["t"])
+        current = tuple(int(row[k]) for k in ("admitted", "completed", "rejected"))
+        admitted, completed, rejected = current
+        check(
+            admitted == completed + active
+            and admitted + rejected <= run["overall"]["n"],
+            f"{where} decisions inconsistent with active jobs",
+        )
+        check(
+            all(a <= b for a, b in zip(counters, current)),
+            f"{where} cumulative counts decreased",
+        )
+        counters = current
+        timestamp = float(row["t"])
+        age = float(row["oldest_queued_age"])
+        check(isfinite(timestamp) and timestamp >= previous, f"{where} out of order")
+        check(isfinite(age) and age >= 0, f"{where} invalid queue age")
+        previous = timestamp
     check(
         all(int(row["active"]) == 0 for row in rows[-4:]), f"{name} queue did not drain"
     )
@@ -266,6 +282,74 @@ def validate_phases(run: dict, rows: list[dict], workload: list) -> None:
     )
 
 
+def validate_job_rows(run: dict, jobs: list[dict], workload: list) -> None:
+    """Rebuild the producer trace and worker totals from individual jobs."""
+    name = run["jobs_file"]
+    expected = {
+        f"{run['policy']}-{run['seed']}-{key}": (planned, user, cls)
+        for planned, user, cls, key in workload
+    }
+    check(
+        len(jobs) == len(expected)
+        and {j["idempotency_key"] for j in jobs} == set(expected),
+        f"{name} missing or duplicate jobs",
+    )
+    work = {}
+    lag = []
+    for line, job in enumerate(jobs, 2):
+        where = f"{name} line {line}"
+        user = job["tenant_id"]
+        planned = float(job["planned_s"])
+        offered = float(job["offered_s"])
+        check(
+            (planned, user, job["job_class"]) == expected[job["idempotency_key"]]
+            and isfinite(offered)
+            and offered >= planned - 0.00001,
+            f"{where} arrival mismatch",
+        )
+        lag.append(offered - planned)
+        seconds = float(job["work_s"])
+        attempts = int(job["attempts"])
+        published = int(job["publications"])
+        status = int(job["admission_status"])
+        if job["status"] == SUCCESS:
+            created, started, completed = (
+                datetime.fromisoformat(job[k])
+                for k in ("created_iso", "started_iso", "completed_iso")
+            )
+            check(created <= started <= completed, f"{where} inconsistent timestamps")
+            check(
+                status in (200, 202)
+                and isfinite(seconds)
+                and seconds > 0
+                and attempts >= 7
+                and published == 1,
+                f"{where} invalid successful execution",
+            )
+            work[user] = work.get(user, 0) + seconds
+        else:
+            check(
+                name == "jobs_rejection.csv"
+                and job["status"] == "REJECTED"
+                and not job["started_iso"]
+                and status == 429
+                and seconds == attempts == published == 0,
+                f"{where} unexpected job outcome or side effect",
+            )
+    check(round(pct(lag, 0.95), 5) == run["offer_delay_p95"], f"{name} offer delay")
+    check(
+        {u: round(v, 3) for u, v in work.items()}
+        == run["processed_work_seconds_by_user"],
+        f"{name} work totals",
+    )
+    total = sum(work.values())
+    check(
+        {u: round(v / total, 3) for u, v in work.items()}
+        == run["processed_work_share_by_user"],
+        f"{name} work shares",
+    )
+
+
 def validate_load_run(run, name, policy, seed, workload, limits):
     check((run["policy"], run["seed"]) == (policy, seed), f"{name} policy/seed")
     check(
@@ -283,26 +367,7 @@ def validate_load_run(run, name, policy, seed, workload, limits):
         f"{name} unexpected source files",
     )
     jobs = read_csv(run["jobs_file"])
-    expected = {(user, cls, f"{policy}-{seed}-{key}") for _, user, cls, key in workload}
-    actual = {(j["tenant_id"], j["job_class"], j["idempotency_key"]) for j in jobs}
-    check(
-        actual == expected and len(jobs) == len(expected),
-        f"{name} missing or duplicate jobs",
-    )
-    for job in jobs:
-        if job["status"] == SUCCESS:
-            created, started, completed = (
-                datetime.fromisoformat(job[k])
-                for k in ("created_iso", "started_iso", "completed_iso")
-            )
-            check(created <= started <= completed, f"{name} inconsistent timestamps")
-        else:
-            check(
-                name == "rejection"
-                and job["status"] == "REJECTED"
-                and not job["started_iso"],
-                f"{name} unexpected job outcome",
-            )
+    validate_job_rows(run, jobs, workload)
     derived = compute_metrics(jobs)
     for field in ("overall", "by_group", "completed_job_share_by_user"):
         check(derived[field] == run[field], f"{name} stale {field}")
@@ -318,25 +383,23 @@ def validate_load_run(run, name, policy, seed, workload, limits):
         )
         return
     work = run["processed_work_seconds_by_user"]
-    share = run["processed_work_share_by_user"]
-    check(
-        sorted(work) == sorted(share) == run["tenants"] == list(report.USERS),
-        f"{name} tenants",
-    )
-    for user in report.USERS:
-        check(
-            work[user] > 0
-            and isclose(share[user], work[user] / sum(work.values()), abs_tol=0.001),
-            f"{name} work share for {user}",
-        )
+    check(sorted(work) == run["tenants"] == list(report.USERS), f"{name} tenants")
     if "_seed" in name:
         validate_phases(run, samples, workload)
     if name.startswith("sustained"):
         during = run["during_overload_work_share_by_user"]
+        seconds = run["during_overload_work_seconds_by_user"]
+        total = sum(seconds.values())
         check(
             run["during_overload_running_total"] == limits[0]
             and run["arrivals_monotonic"]
-            and set(during) == set(report.USERS)
+            and set(during) == set(seconds) == set(report.USERS)
+            and any(
+                int(row["running"]) == limits[0] and int(row["queued"]) > 0
+                for row in samples
+            )
+            and all(0 < v <= work[u] + 0.001 for u, v in seconds.items())
+            and during == {u: round(v / total, 3) for u, v in seconds.items()}
             and min(during.values()) > 0
             and isclose(sum(during.values()), 1, abs_tol=0.002),
             f"{name} progress at saturation",

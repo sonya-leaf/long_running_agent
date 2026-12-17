@@ -328,7 +328,7 @@ You must submit:
 
 4. Automated checks for key guarantees: idempotency, recovery, terminal states, cancellation, and concurrency limits.
 
-   > **Implementation:** Unit/literature tests and 59 integration tests cover idempotency, outbox recovery, terminal states, cancellation/races, deadlines, admission, rollovers, fairness, and concurrency. `tests/run_integration_suite.py` boots an isolated stack and verifies cleanup.
+   > **Implementation:** Unit, literature, and integration tests cover idempotency, outbox recovery, terminal states, cancellation/races, deadlines, admission, rollovers, fairness, and concurrency. `tests/run_integration_suite.py` boots an isolated stack and verifies cleanup.
 
 5. A report containing environment details, raw measurements, tables or charts, and an explanation of the results.
 

@@ -32,8 +32,8 @@ when approval releases a slot. The URL fragment keeps the job selected on reload
 
 - Press **Ctrl+Enter** or **⌘+Enter** in the question field to submit.
 - Switch between **Markdown** and **Preview**. Open **Sources and evidence**
-  to check the author's claims against the retrieved excerpts or abstracts.
-  Citations link to arXiv when verified source URLs are available.
+  to see why papers were included and whether the agent used PDF excerpts
+  or abstracts. Follow arXiv citations to inspect the original papers.
 - Use **Job activity** for timestamps, recorded work and recent event attempts.
   Search by question, tenant or job ID. Combine search with the status filter.
 - **Reuse question** fills in the original question, tenant and class for a
@@ -243,7 +243,7 @@ selected with `HARNESS_API_PORT=9000 make integration-suite`. Override
 A plain `pytest` skips the live suite to protect the open workspace.
 For a smaller exploratory run, use
 `.venv/bin/python -m experiments.run_load --policy fair --seeds 7`.
-Custom seeds or a single policy write to `data/load/manual/`. Use
+Nondefault seeds or a single policy write to `data/load/manual/`. Use
 `--output-dir` to choose another folder. A failed simulation leaves
 the previous batch in place.
 

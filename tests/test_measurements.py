@@ -61,6 +61,9 @@ def test_token_usage_is_aggregated(tmp_path):
         ("running", "5", "global cap"),
         ("running_per_user", '{"alice":3}', "tenant cap"),
         ("active", "5", "admission accounting"),
+        ("admitted", "999", "decisions inconsistent"),
+        ("oldest_queued_age", "-1", "invalid queue age"),
+        ("t", "nan", "out of order"),
     ],
 )
 def test_raw_snapshot_overrides_claim_of_zero_violations(field, value, message):
@@ -81,3 +84,106 @@ def test_recovery_reader_observes_physical_attempts(tmp_path, monkeypatch):
     metrics.correlate("other", "search", 1, "", "start")
     metrics.correlate("j", "search", 2, "", "start")
     assert run_failures._step_attempts("j") == {"search": [1, 2]}
+
+
+@pytest.mark.parametrize(
+    ("status", "field", "value", "message"),
+    [
+        ("REJECTED", "publications", "1", "unexpected job outcome"),
+        ("REJECTED", "admission_status", "202", "unexpected job outcome"),
+        ("SUCCEEDED", "attempts", "0", "invalid successful execution"),
+        ("SUCCEEDED", "work_s", "35", "work totals"),
+        ("SUCCEEDED", "planned_s", "999", "arrival mismatch"),
+        ("SUCCEEDED", "publications", "0", "invalid successful execution"),
+    ],
+)
+def test_load_evidence_is_recomputed(status, field, value, message):
+    from experiments.run_load import gen_reject_workload
+    from experiments.validate_results import validate_job_rows
+
+    run = report.load_results("rejection")["rejection"]
+    jobs = read_csv(run["jobs_file"])
+    next(job for job in jobs if job["status"] == status)[field] = value
+    with pytest.raises(ValueError, match=message):
+        validate_job_rows(run, jobs, gen_reject_workload(1))
+
+
+def test_arrivals_continue_before_the_first_http_response():
+    import threading
+    import time
+
+    from experiments.run_load import submit_stream
+
+    second_sent = threading.Event()
+
+    class Client:
+        def create_job(self, idempotency_key, **kwargs):
+            if idempotency_key.endswith("first"):
+                assert second_sent.wait(3)
+            else:
+                second_sent.set()
+            return {"status": 202}
+
+    workload = [(0, "alice", "long", "first"), (0.01, "bob", "short", "second")]
+    start = time.monotonic()
+    result = submit_stream(
+        Client(), workload, "fair", 1, start, start + 5, threading.Event()
+    )
+    assert list(result) == ["fair-1-first", "fair-1-second"]
+
+
+def test_interrupted_batch_preserves_published_files(tmp_path, monkeypatch):
+    from experiments import run_load
+
+    def fail(_scenario, _seeds, _policies, staging):
+        (staging / "jobs.csv").write_text("partial")
+        raise TimeoutError
+
+    original = tmp_path / "jobs.csv"
+    original.write_text("published")
+    monkeypatch.setattr(run_load, "run_batch", fail)
+    monkeypatch.setattr(run_load.sys, "argv", ["load", "--output-dir", str(tmp_path)])
+    with pytest.raises(TimeoutError):
+        run_load.main()
+    assert original.read_text() == "published"
+    assert list(tmp_path.iterdir()) == [original]
+
+
+def test_overload_pairs_keep_the_measured_stream_and_limits(tmp_path, monkeypatch):
+    from experiments import run_load
+
+    for scenario in ("contention", "sustained", "sustained_fairness"):
+        recorded = report.load_results(scenario)[scenario]
+        calls = []
+
+        def capture(policy, seed, workload, **options):
+            entry = recorded[policy]
+            assert options["mc"] == entry["max_concurrency"]
+            assert options["mpu"] == entry["max_per_user"]
+            assert options["ql"] == entry["queue_limit"]
+            assert options["name"] == f"{scenario}_{policy}"
+            assert options["output_dir"] == tmp_path
+            assert options["capture_overload_share"] == scenario.startswith("sustained")
+            calls.append((policy, seed, workload))
+            return dict(entry)
+
+        monkeypatch.setattr(run_load, "run_once", capture)
+        assert run_load.run_overload_pair(scenario, 1, tmp_path) == recorded
+        assert [c[0] for c in calls] == ["fifo", "fair"]
+        assert calls[0][1:] == calls[1][1:]
+
+
+def test_single_policy_run_defaults_to_private_output(tmp_path, monkeypatch):
+    from experiments import run_load
+
+    def record(scenario, seeds, policies, staging):
+        assert (scenario, seeds, policies) == ("load", [7], ["fair"])
+        (staging / "complete").touch()
+
+    monkeypatch.setattr(run_load, "DATA", tmp_path)
+    monkeypatch.setattr(run_load, "run_batch", record)
+    monkeypatch.setattr(
+        run_load.sys, "argv", ["load", "--policy", "fair", "--seeds", "7"]
+    )
+    run_load.main()
+    assert (tmp_path / "manual" / "complete").exists()

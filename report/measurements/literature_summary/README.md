@@ -28,14 +28,21 @@ and SVG. Each simulation uses its own registry and scheduler.
 2. `jobs_*.csv` records actual ISO 8601 creation, first start and completion
    times, tenant, class, outcome and idempotency key. A rejected request has
    no execution timestamps. Use `started_iso − created_iso` for initial wait.
+   `planned_s` and `offered_s` measure planned and actual request dispatch
+   relative to the monotonic start clock. Subtract them to reproduce
+   `offer_delay_p95` in seconds. `admission_status` is the HTTP status.
+   `work_s` sums timed Activity execution, `attempts` counts completed attempts
+   and `publications` counts unique publication records for the job.
 3. `snapshots_*.csv` samples seconds from run start, queued, running, waiting
    and active counts, running counts per tenant as JSON, cumulative decisions,
    completions and the oldest queue age in seconds. Approval continuations
-   awaiting capacity count as queued. The driver polls between submissions,
-   so the interval varies.
+   awaiting capacity count as queued. The sampler polls independently of
+   submission. The chart plots every queue sample and averages running slots
+   over two-second windows. Use the raw counts to check hard limits.
 4. `processed_work_seconds_by_user` sums measured Activity execution time.
    The associated fractions are rounded to three decimal places. During-overload
-   shares use cumulative timers at the last full-capacity sample with a backlog.
+   shares use `during_overload_work_seconds_by_user`, the cumulative timers
+   at the last full-capacity sample with a backlog.
    Rounding can move the total slightly away from one.
 
 ## Reading an event run

@@ -1,69 +1,69 @@
 {
   "scenario": "literature_summary",
   "request": "How do researchers evaluate retrieval-augmented generation?",
-  "created_iso": "2026-12-17T21:04:11.678649+00:00",
+  "created_iso": "2026-12-17T21:40:29.346604+00:00",
   "provider": "deepseek",
   "model": "deepseek-chat",
   "state": "SUCCEEDED",
-  "publication": "job-f46dd39eac1b4ffc8e1b4e573c1989d2",
+  "publication": "job-5209b0c66ff04d0fbf47040329f8a342",
   "publications": 1,
   "search": {
     "provider": "arxiv",
     "review_rounds": 0,
     "papers_reviewed": 3,
     "verdict": "ready",
-    "reason": "The supplied abstracts and partial texts provide useful, nonempty evidence across three aspects of RAG evaluation: task-specific benchmarking and retrieval/generation metrics (T-RAG), industrial reliability assessment using human and LLM-judge annotations with statistical guarantees (Alban/due diligence), and comparative accuracy evaluation of a domain-specific RAG variant (QA-RAG). The evidence is abstract-only or truncated for several sections, so coverage of specific metric values, statistical procedures, and full benchmark results is limited.",
+    "reason": "The retrieved papers provide directly relevant evidence on RAG evaluation approaches, including a framework for reference-free multidimensional evaluation and a benchmark-based summary evaluation; the survey also notes broader evaluation inconsistencies. Coverage is limited to these supplied texts, and some details are abstract-only or truncated in the available excerpts.",
     "assessments": [
       {
-        "authors": "Jiaru Zou, Dongqi Fu, Sirui Chen, Xinrui He, Zihao Li, Yada Zhu, Jiawei Han, Jingrui He",
-        "id": "2504.01346v4",
+        "authors": "Shahul Es, Jithin James, Luis Espinosa-Anke, Steven Schockaert",
+        "id": "2309.15217v2",
         "retrieval_warning": "",
-        "source_url": "https://arxiv.org/pdf/2504.01346v4",
+        "source_url": "https://arxiv.org/pdf/2309.15217v2",
         "text_source": "arxiv_pdf",
-        "title": "RAG over Tables: Hierarchical Memory Index, Multi-Stage Retrieval, and Benchmarking"
+        "title": "Ragas: Automated Evaluation of Retrieval Augmented Generation"
       },
       {
-        "authors": "Gr\u00e9goire Martinon, Alexandra Lorenzo de Brionne, J\u00e9r\u00f4me Bohard, Antoine Lojou, Damien Hervault, Nicolas J-B. Brunel",
-        "id": "2507.21753v1",
+        "authors": "Nurshat Fateh Ali, Md. Mahdi Mohtasim, Shakil Mosharrof, T. Gopi Krishna",
+        "id": "2411.18583v1",
         "retrieval_warning": "",
-        "source_url": "https://arxiv.org/pdf/2507.21753v1",
+        "source_url": "https://arxiv.org/pdf/2411.18583v1",
         "text_source": "arxiv_pdf",
-        "title": "Towards a rigorous evaluation of RAG systems: the challenge of due diligence"
+        "title": "Automated Literature Review Using NLP Techniques and LLM-Based Retrieval-Augmented Generation"
       },
       {
-        "authors": "Jaewoong Kim, Moohong Min",
-        "id": "2402.01717v1",
+        "authors": "Dean Wampler, Dave Nielson, Alireza Seddighi",
+        "id": "2601.05264v1",
         "retrieval_warning": "",
-        "source_url": "https://arxiv.org/pdf/2402.01717v1",
+        "source_url": "https://arxiv.org/pdf/2601.05264v1",
         "text_source": "arxiv_pdf",
-        "title": "From RAG to QA-RAG: Integrating Generative AI for Pharmaceutical Regulatory Compliance Process"
+        "title": "Engineering the RAG Stack: A Comprehensive Review of the Architecture and Trust Frameworks for Retrieval-Augmented Generation Systems"
       }
     ],
     "notes": [
       {
-        "id": "2504.01346v4",
+        "id": "2309.15217v2",
         "relevant": true,
-        "summary": "Abstract-only and partial-text evidence: The paper evaluates RAG over table corpora by constructing MultiTableQA, a benchmark of 23,758 questions and 57,193 tables spanning table-based fact verification, single-hop table QA, and multi-hop table QA. It reports holistic comparisons across table retrieval methods, RAG methods, and table-to-graph representation-learning methods, using accuracy, recall, and running time, plus evaluation of inference-ability gains for different LLMs. The supplied text does not include the full experimental tables or complete metric definitions, so numerical results cannot be independently verified here."
+        "summary": "Ragas proposes reference-free automated evaluation of RAG systems, separating retrieval and generation quality into Faithfulness, Answer Relevance, and Context Relevance. Faithfulness is computed by prompting an LLM to decompose the generated answer into statements and verify whether each is supported by retrieved context; Answer Relevance compares the original question with questions generated from the answer using embedding similarity; Context Relevance estimates the proportion of context sentences extracted as crucial. The paper reports pairwise agreement with human annotators on a 50-page WikiEval dataset and compares these metrics with GPT-score and GPT-ranking baselines. This is directly relevant to how RAG is evaluated, though the supplied text is truncated near the end of the experiments and does not provide the full limitations discussion."
       },
       {
-        "id": "2507.21753v1",
+        "id": "2411.18583v1",
         "relevant": true,
-        "summary": "Abstract-only and partial-text evidence: The study evaluates a production RAG system for investment due diligence by generating 20 responses per question over 121 questions across 300 documents, then assessing failures including hallucinations, off-topic answers, failed citations, abstentions, and incorrect language. Human annotation is combined with LLM-Judge annotation in a protocol inspired by Prediction-Powered Inference, aiming to provide precise performance measurements with statistical guarantees. The supplied text is truncated before the full PPI procedure and complete results; it does not provide sufficient detail to confirm all reported statistical outcomes."
+        "summary": "This paper evaluates a specific RAG-based literature-review generation system against spaCy and T5 baselines using ROUGE scores on the SciTLDR dataset. ROUGE-N, ROUGE-L, and ROUGE-Lsum compare generated summaries with reference summaries; the RAG/GPT-3.5-turbo system reports the highest ROUGE-1 score (0.364), while T5 and spaCy score lower. The evaluation is summary-quality/overlap based rather than a general assessment of retrieval faithfulness or context relevance, and the supplied text is truncated in the user-evaluation section."
       },
       {
-        "id": "2402.01717v1",
+        "id": "2601.05264v1",
         "relevant": true,
-        "summary": "Abstract-only and partial-text evidence: The paper proposes QA-RAG for pharmaceutical regulatory compliance and evaluates it through comparative experiments, reporting improved accuracy over conventional RAG and other baselines. The visible text describes using 1,404 FDA and ICH guideline documents, fine-tuning LLM components, dual-track retrieval using both the query and a fine-tuned LLM-generated answer, BGE reranking, and few-shot final answer generation. It also reports BertScore precision, recall, and F1 for fine-tuned and standard LLMs. However, the supplied text is truncated before the full QA-RAG comparative evaluation results and metric definitions, limiting verification of the claimed accuracy improvements."
+        "summary": "This systematic literature review presents RAG architecture and trust frameworks and explicitly discusses evaluation inconsistency, stating that standardized benchmarks are underutilized and custom evaluation criteria predominate, limiting cross-study comparability. It lists citation, abstention, and source filtering/scoring as trust-layer evaluation mechanisms (for example WebGPT, ALCE, and RAGAS) and says it provides quantitative assessment frameworks and consolidates performance trends across RAG benchmarks. The supplied excerpt is truncated before the detailed evaluation-framework sections, so those specifics are not fully available."
       }
     ],
     "search_budget_exhausted": false
   },
   "llm": {
     "calls": 3,
-    "prompt_tokens": 33584,
-    "completion_tokens": 1293,
-    "total_tokens": 34877,
-    "latency_seconds": 7.293,
+    "prompt_tokens": 30332,
+    "completion_tokens": 1538,
+    "total_tokens": 31870,
+    "latency_seconds": 10.255,
     "per_call": [
       {
         "provider": "deepseek",
@@ -71,26 +71,26 @@
         "model": "deepseek-chat",
         "authenticated": true,
         "prompt_tokens": 78,
-        "completion_tokens": 11,
-        "latency": 0.844
+        "completion_tokens": 15,
+        "latency": 1.214
       },
       {
         "provider": "deepseek",
         "base_url": "https://api.deepseek.com",
         "model": "deepseek-chat",
         "authenticated": true,
-        "prompt_tokens": 16442,
-        "completion_tokens": 582,
-        "latency": 3.033
+        "prompt_tokens": 14833,
+        "completion_tokens": 505,
+        "latency": 4.517
       },
       {
         "provider": "deepseek",
         "base_url": "https://api.deepseek.com",
         "model": "deepseek-chat",
         "authenticated": true,
-        "prompt_tokens": 17064,
-        "completion_tokens": 700,
-        "latency": 3.416
+        "prompt_tokens": 15421,
+        "completion_tokens": 1018,
+        "latency": 4.524
       }
     ]
   },
@@ -99,12 +99,12 @@
     "real_output_confirmed": true,
     "mock_difference": true,
     "mock_signature": "# Related work (simulated)",
-    "approved_sha256": "94e64d516736afff77a96f02893d838ac976a76e107902e14128ac4e61d23c7a"
+    "approved_sha256": "18af9871fb9625379240457d2f41163d9d0a4aa91d81de7e0183d7427ddd20c0"
   },
-  "elapsed_seconds": 44.806,
-  "approval_to_terminal_seconds": 0.577,
-  "report_preview": "### Scope and search limitations\n\nThree relevant papers are available, each with abstract-level evidence and partial full text; none is available in full here. No search-budget exhaustion was flagged.\n\n### Relevant papers\n\nZou et al. evaluate RAG over table corpora by introducing the T-RAG framework",
+  "elapsed_seconds": 17.236,
+  "approval_to_terminal_seconds": 0.601,
+  "report_preview": "# How Researchers Evaluate Retrieval-Augmented Generation: Evidence from Three Papers\n\n## Scope and Search Limitations\n\nThis summary draws on three supplied papers only. The search budget was not exhausted, and the evidence base is not exhaustive. Two of the three papers are available as truncated f",
   "cost": null,
-  "cost_reason": "No billed amount was returned. Token counts are recorded per response.",
+  "cost_reason": "The response includes token counts without a billed amount.",
   "report_path": "example_summary.md"
 }

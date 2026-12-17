@@ -150,6 +150,33 @@ def events_table() -> str:
     )
 
 
+def policy_effect(runs: dict) -> str:
+    """Keep the interpretation consistent when a measurement is replaced."""
+
+    def difference(metric):
+        fifo, fair = (mean(map(metric, runs[p])) for p in POLICIES)
+        return (fair / fifo - 1) * 100
+
+    def tail(run, users):
+        return mean(
+            group["wait_p95"]
+            for key, group in run["by_group"].items()
+            if key.split(":")[0] in users
+        )
+
+    smaller = difference(lambda r: tail(r, ("bob", "carol")))
+    largest = difference(lambda r: tail(r, ("alice",)))
+    throughput = difference(lambda r: r["overall"]["throughput_per_s"])
+    aggregate = difference(lambda r: r["overall"]["wait_p95"])
+    return (
+        "Compared with FIFO, round robin changed the mean of the per-class "
+        f"p95 waits by **{smaller:+.1f}% for Bob and Carol** and "
+        f"**{largest:+.1f}% for Alice**. Each class and seed has equal weight "
+        "in these comparisons. Across all jobs, the mean run-level p95 changed "
+        f"by {aggregate:+.1f}% and throughput by {throughput:+.1f}%."
+    )
+
+
 def load_tables() -> str:
     data = load_results("load")
     header = ["Metric", "FIFO", "Round robin"]
@@ -194,6 +221,7 @@ def load_tables() -> str:
                     seed,
                     policy,
                     overall["completed"],
+                    f"{1000 * run['offer_delay_p95']:.1f}",
                     f"{overall['wait_p95']:.2f}",
                     f"{overall['max_wait']:.2f}",
                     f"{overall['throughput_per_s']:.2f}",
@@ -210,19 +238,39 @@ def load_tables() -> str:
                 for key in ("wait_p50", "wait_p95", "wait_max"):
                     row.append(f"{mean(g[key] for g in group):.2f}")
             groups.append(row)
+    slowest = max(data.values(), key=lambda run: run["offer_delay_p95"])
+    policy_name = {"fair": "round robin", "fifo": "FIFO"}[slowest["policy"]]
     return "\n\n".join(
         [
             "### Scheduling under a burst",
             "Each column averages three runs. Rejections, "
             "timeouts and violations are totals.",
             _table(header, rows),
-            "![Number of queued jobs over time for both policies on seed 1](queue.svg)",
-            "Per-run results. The last three columns show each "
+            policy_effect(runs),
+            "![Queue length and running slots over time for seed 1](queue.svg)",
+            "The shaded band marks the planned burst. The top panel uses every "
+            "sample. The lower panel averages slot counts in two-second windows "
+            "and marks the final empty sample for each policy.",
+            "Offer lag measures how late the driver started each request "
+            "relative to its scheduled time. The last three columns show each "
             "tenant’s share of timed Activity work.",
             _table(
-                ["Seed", "Policy", "n", "Wait p95 s", "Max s", "Jobs/s", *USERS],
+                [
+                    "Seed",
+                    "Policy",
+                    "n",
+                    "Offer lag p95 ms",
+                    "Wait p95 s",
+                    "Max s",
+                    "Jobs/s",
+                    *USERS,
+                ],
                 per_run,
             ),
+            f"The largest p95 offer lag was {slowest['offer_delay_p95']:.3f} s "
+            f"for {policy_name} on seed {slowest['seed']}. "
+            "Paired runs share the same scheduled stream. Differences in actual "
+            "dispatch and admission times also contribute to the observed waits.",
             "Waiting time in seconds from creation to first execution. Counts sum the "
             "observations across seeds. Each time is the "
             "mean of three per-run statistics.",
@@ -353,54 +401,86 @@ def real_llm_table() -> str:
 
 
 def queue_chart() -> str:
-    """Plot all sampled points for a matched pair on common axes."""
+    """Compare the backlog and slot occupancy on one time axis."""
     runs = load_results("load")
     series = {}
-    for p in POLICIES:
-        with (MEASUREMENTS / runs[f"{p}_seed1"]["snapshot_file"]).open() as stream:
-            series[p] = [
-                (float(r["t"]), int(r["queued"])) for r in csv.DictReader(stream)
+    for policy in POLICIES:
+        run = runs[f"{policy}_seed1"]
+        with (MEASUREMENTS / run["snapshot_file"]).open() as stream:
+            series[policy] = [
+                (float(r["t"]), int(r["queued"]), int(r["running"]))
+                for r in csv.DictReader(stream)
             ]
-    max_t = math.ceil(max(t for points in series.values() for t, _ in points) / 20) * 20
-    max_q = max(
-        40, math.ceil(max(q for points in series.values() for _, q in points) / 40) * 40
-    )
+    all_points = [point for samples in series.values() for point in samples]
+    max_t = math.ceil(max(t for t, _, _ in all_points) / 20) * 20
+    max_q = max(40, math.ceil(max(q for _, q, _ in all_points) / 40) * 40)
+    slots = runs["fifo_seed1"]["max_concurrency"]
 
     def x(t):
         return 64 + 788 * t / max_t
-
-    def y(q):
-        return 282 - 208 * q / max_q
 
     phase = runs["fifo_seed1"]["phases"]
     start, end = x(phase["burst_start_s"]), x(phase["burst_end_s"])
     svg = [
         '<svg xmlns="http://www.w3.org/2000/svg" width="900" '
-        'height="340" viewBox="0 0 900 340">',
-        "<title>Waiting for execution, seed 1</title>",
-        '<rect width="900" height="340" rx="14" fill="#f7f9f6"/>',
+        'height="536" viewBox="0 0 900 536" role="img">',
+        "<title>Queue and running slots for two policies on seed 1</title>",
+        "<desc>The shaded interval marks the planned burst. "
+        "Slot counts are sample means in two-second windows.</desc>",
+        '<rect width="900" height="536" rx="14" fill="#f7f9f6"/>',
         '<g font-family="Arial, sans-serif" fill="#203932" font-size="14">',
-        '<text x="30" y="37" font-size="20" '
-        'font-weight="bold">Queue length · seed 1</text>',
-        f'<rect x="{start:.2f}" y="64" width="{end - start:.2f}" '
-        'height="218" fill="#fae8c5"/>',
-        f'<text x="{(start + end) / 2:.2f}" y="56" '
+        '<text x="32" y="36" font-size="20" font-weight="bold">'
+        "Queue length · seed 1</text>",
+        '<text x="32" y="329" font-size="19" font-weight="bold">Running slots</text>',
+        '<text x="184" y="329" fill="#506a62">2 s sample means</text>',
+        f'<text x="{(start + end) / 2:.2f}" y="57" '
         'text-anchor="middle" fill="#86551c">Burst</text>',
     ]
-    for q in range(0, max_q + 1, max_q // 4):
-        svg.append(f'<path d="M64 {y(q)}H852" stroke="#d6e0da"/>')
-        svg.append(f'<text x="51" y="{y(q) + 5}" text-anchor="end">{q}</text>')
+
+    def panel(top, bottom, limit, step):
+        svg.append(
+            f'<rect x="{start:.2f}" y="{top}" width="{end - start:.2f}" '
+            f'height="{bottom - top}" fill="#fae8c5"/>'
+        )
+
+        def y(v):
+            return bottom - (bottom - top) * v / limit
+
+        for value in range(0, limit + 1, step):
+            svg.append(f'<path d="M64 {y(value)}H852" stroke="#d6e0da"/>')
+            svg.append(
+                f'<text x="51" y="{y(value) + 5}" text-anchor="end">{value}</text>'
+            )
+        return y
+
+    queue_y = panel(68, 274, max_q, max_q // 4)
+    slot_y = panel(354, 482, slots, 1)
     for t in range(0, max_t + 1, 20):
-        svg.append(f'<text x="{x(t):.2f}" y="307" text-anchor="middle">{t}s</text>')
-    for p, color, label, left in [
+        svg.append(f'<text x="{x(t):.2f}" y="510" text-anchor="middle">{t}s</text>')
+    for policy, color, label, left in [
         ("fifo", "#147968", "FIFO", 612),
         ("fair", "#5a52be", "Round robin", 708),
     ]:
-        points = " ".join(f"{x(t):.1f},{y(q):.1f}" for t, q in series[p])
+        queue, windows = [], {}
+        for t, q, running in series[policy]:
+            queue.append((t, queue_y(q)))
+            windows.setdefault(int(t // 2), []).append((t, running))
+        counts = [
+            (mean(t for t, _ in samples), slot_y(mean(n for _, n in samples)))
+            for samples in windows.values()
+        ]
+        finish, _, remaining = series[policy][-1]
+        counts.append((finish, slot_y(remaining)))
         svg.append(
-            f'<polyline points="{points}" stroke="{color}" '
-            'stroke-width="2.5" fill="none"/>'
+            f'<circle cx="{x(finish):.1f}" cy="{slot_y(remaining):.1f}" '
+            f'r="4" fill="{color}"/>'
         )
+        for data in (queue, counts):
+            points = " ".join(f"{x(t):.1f},{y:.1f}" for t, y in data)
+            svg.append(
+                f'<polyline points="{points}" stroke="{color}" '
+                'stroke-width="2.4" stroke-linejoin="round" fill="none"/>'
+            )
         svg.append(f'<path d="M{left} 31h24" stroke="{color}" stroke-width="4"/>')
         svg.append(f'<text x="{left + 32}" y="36">{label}</text>')
     return "\n".join([*svg, "</g></svg>", ""])

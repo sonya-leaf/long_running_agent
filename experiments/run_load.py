@@ -3,11 +3,14 @@ import csv
 import hashlib
 import json
 import random
+import sqlite3
 import sys
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from src import metrics as met
 from src import runner
@@ -150,6 +153,66 @@ def _non_terminal(c: HarnessClient) -> list[dict]:
     return [r for r in c.list_jobs() if r.get("status") not in term]
 
 
+def submit_stream(client, workload, policy, seed, start, deadline, stopped):
+    """Offer jobs on the clock, even while earlier admissions await replies."""
+
+    def submit(planned, user, job_class, identity):
+        offered = time.monotonic() - start
+        while not stopped.is_set():
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"Admission timed out for {identity}")
+            result = client.create_job(
+                tenant_id=user,
+                idempotency_key=identity,
+                job_class=job_class,
+                max_loop_iterations=1,
+            )
+            if result["status"] in (500, 503):
+                stopped.wait(0.2)
+                continue
+            if result["status"] not in (200, 202, 429):
+                raise RuntimeError(f"Unexpected admission response: {result}")
+            return {
+                "planned_s": planned,
+                "offered_s": round(offered, 5),
+                "admission_status": result["status"],
+            }
+        raise InterruptedError(f"Stopped admission for {identity}")
+
+    # Bounded parallelism also covers the simultaneous contention workload.
+    # Record actual dispatch time in the worker, including any pool delay.
+    with ThreadPoolExecutor(max_workers=16, thread_name_prefix="arrival") as pool:
+        submissions = {}
+        for planned, user, job_class, key in workload:
+            if stopped.wait(max(0, start + planned - time.monotonic())):
+                break
+            identity = f"{policy}-{seed}-{key}"
+            submissions[identity] = pool.submit(
+                submit, planned, user, job_class, identity
+            )
+        return {key: future.result() for key, future in submissions.items()}
+
+
+def job_measurements(rows, submissions, db_path):
+    """Join client times and worker measurements without exposing request text."""
+    with sqlite3.connect(db_path) as db:
+        work = {
+            job: (seconds, count)
+            for job, seconds, count in db.execute(
+                "SELECT job_id, work_seconds, attempts FROM job_work"
+            )
+        }
+        published = {
+            job for (job,) in db.execute("SELECT publication_id FROM publications")
+        }
+    for row in rows:
+        row.update(submissions[row["idempotency_key"]])
+        row["work_s"], row["attempts"] = work.get(row["job_id"], (0, 0))
+        row["publications"] = int(row["job_id"] in published)
+        if row["publications"] != int(row["status"] == "SUCCEEDED"):
+            raise RuntimeError(f"Unexpected publication for {row['job_id']}")
+
+
 def run_once(
     policy: str,
     seed: int,
@@ -162,6 +225,7 @@ def run_once(
     tag=None,
     burst_start: float | None = None,
     capture_overload_share: bool = False,
+    output_dir: Path = MEASUREMENTS,
 ) -> dict:
     # Each policy+seed gets its own data dir (fresh registry.db), so metrics are
     # per-run. Snapshots are git-tracked under report/measurements/.
@@ -193,14 +257,17 @@ def run_once(
     appr = AutoApprover(c)
     appr.start()
     snap_name = f"snapshots_{name or (policy + '_seed' + str(seed))}.csv"
-    snap_path = MEASUREMENTS / snap_name
+    snap_path = output_dir / snap_name
     snap_path.parent.mkdir(parents=True, exist_ok=True)
     violations = []
-    rejected_429 = 0
-    t_start = time.time()
+    stopped = threading.Event()
+    pool = ThreadPoolExecutor(max_workers=1)
+    t_start = time.monotonic()
+    deadline = t_start + timeout
+    sender = pool.submit(
+        submit_stream, c, workload, policy, seed, t_start, deadline, stopped
+    )
     try:
-        it = iter(workload)
-        pending = None
         with open(snap_path, "w", newline="") as f:
             wcsv = csv.writer(f, lineterminator="\n")
             wcsv.writerow(
@@ -217,13 +284,13 @@ def run_once(
                     "oldest_queued_age",
                 ]
             )
-            deadline = time.time() + timeout
             drained = 0
             # Keep the last sample with full capacity and a backlog.
             last_overload_share = None
+            overload_seconds = {}
             last_overload_running = 0
             while True:
-                if time.time() >= deadline:
+                if time.monotonic() >= deadline:
                     # The workload was NOT fully drained within the window. This is a
                     # FAILED run, not a valid measurement: report the unfinished jobs
                     # and raise so no partial result is persisted.
@@ -232,32 +299,8 @@ def run_once(
                         f"{run_tag} timed out after {timeout}s. "
                         f"Unfinished: {stuck[:20]}"
                     )
-                if pending is None:
-                    pending = next(it, None)
-                now = time.time()
-                while pending is not None and now >= t_start + pending[0]:
-                    _, user, cls, key = pending
-                    # Hold the number of research passes constant across classes.
-                    r = c.create_job(
-                        tenant_id=user,
-                        idempotency_key=f"{policy}-{seed}-{key}",
-                        job_class=cls,
-                        max_loop_iterations=1,
-                    )
-                    if r["status"] == 429:
-                        rejected_429 += 1
-                        pending = next(it, None)
-                    elif r["status"] in (503, 500):
-                        # Job was persisted but the scheduler admission timed out
-                        # (overload). Re-submit idempotently: keep `pending` and retry
-                        # the SAME idempotency key on the next iteration.
-                        time.sleep(0.2)
-                        break
-                    elif r["status"] in (200, 202):
-                        pending = next(it, None)
-                    else:
-                        raise RuntimeError(f"Unexpected admission response: {r}")
-                    now = time.time()
+                if sender.done():
+                    sender.result()  # propagate any admission failure immediately
                 try:
                     snap = c.load()
                 except Exception:
@@ -265,7 +308,7 @@ def run_once(
                 if snap:
                     wcsv.writerow(
                         [
-                            round(time.time() - t_start, 2),
+                            round(time.monotonic() - t_start, 2),
                             snap.get("queued_total", 0),
                             snap.get("running_total", 0),
                             snap.get("waiting_total", 0),
@@ -298,15 +341,12 @@ def run_once(
                             u: round(v["work_seconds"] / tw, 3)
                             for u, v in sorted(wt.items())
                         }
+                        overload_seconds = {u: v["work_seconds"] for u, v in wt.items()}
                         last_overload_running = snap.get("running_total", 0)
                     # Fully drained iff the whole workload is terminal AND the scheduler
                     # has nothing queued/running/waiting (active_total == 0). Require a
                     # few consecutive clean snapshots so we never stop on a transient.
-                    if (
-                        pending is None
-                        and _all_terminal(c)
-                        and snap.get("active_total", 0) == 0
-                    ):
+                    if sender.done() and snap["active_total"] == 0 and _all_terminal(c):
                         drained += 1
                     else:
                         drained = 0
@@ -316,8 +356,13 @@ def run_once(
         rows = c.list_jobs()
         if len(rows) != len(workload):
             raise RuntimeError(f"Expected {len(workload)} jobs, received {len(rows)}")
+        submissions = sender.result()
+        job_measurements(rows, submissions, run_dir / "registry.db")
+        rejected_429 = sum(row["admission_status"] == 429 for row in rows)
         work = read_work_totals(run_dir / "registry.db")
         res = met.compute_metrics(rows, work_by_user=work)
+        lag = [r["offered_s"] - r["planned_s"] for r in rows]
+        res["offer_delay_p95"] = round(met.pct(lag, 0.95), 5)
         res["policy"] = policy
         res["application_scenario"] = "literature_summary"
         res["seed"] = seed
@@ -335,8 +380,14 @@ def run_once(
             "completed_iso",
             "status",
             "idempotency_key",
+            "planned_s",
+            "offered_s",
+            "admission_status",
+            "work_s",
+            "attempts",
+            "publications",
         ]
-        with (MEASUREMENTS / res["jobs_file"]).open("w", newline="") as stream:
+        with (output_dir / res["jobs_file"]).open("w", newline="") as stream:
             writer = csv.DictWriter(
                 stream, fieldnames=columns, extrasaction="ignore", lineterminator="\n"
             )
@@ -387,12 +438,15 @@ def run_once(
         # saturated snapshot before full drain, when all concurrency slots were busy).
         res["during_overload_work_share_by_user"] = last_overload_share
         res["during_overload_running_total"] = last_overload_running
+        res["during_overload_work_seconds_by_user"] = overload_seconds
         if violations or res["overall"]["succeeded"] + rejected_429 != len(workload):
             raise RuntimeError(
                 f"{run_tag}: incorrect terminal states or concurrency violations"
             )
         return res
     finally:
+        stopped.set()
+        pool.shutdown()
         appr.stop()
         appr.join()
         c.close()
@@ -403,7 +457,7 @@ def run_once(
         runner.cleanup_task_queue(task_queue)  # 0 running workflows after the run
 
 
-def run_rejection(seed: int, ql=4, n=40) -> dict:
+def run_rejection(seed: int, ql=4, n=40, output_dir=MEASUREMENTS) -> dict:
     """Demonstrate queue-limit rejection: a tiny QUEUE_LIMIT flooded so both the
     HTTP 429 path and the scheduler REJECTED backstop fire."""
     res = run_once(
@@ -415,216 +469,138 @@ def run_rejection(seed: int, ql=4, n=40) -> dict:
         ql=ql,
         timeout=120,
         name="rejection",
+        output_dir=output_dir,
     )
     res["scenario"] = "rejection"
     return res
 
 
-def run_contention(seed: int = 1, mc=2, mpu=1, ql=200, timeout=240) -> dict:
-    """Backlog-contention scenario for both policies: a single
-    simultaneous burst against a tiny scheduler (mc=2, mpu=1). Verifies no
-    starvation (all users complete) and records queue/active/oldest-queued over
-    time, so FIFO and fair are compared on the SAME contended workload."""
-    out = {}
+def run_overload_pair(scenario: str, seed: int, output_dir: Path) -> dict:
+    """Compare two policies using the same ordered input and execution limits."""
+    generator = {
+        "contention": gen_contention_workload,
+        "sustained": gen_sustained_workload,
+        "sustained_fairness": gen_sustained_imbalanced_workload,
+    }[scenario]
+    workload = generator(seed)
+    sustained = scenario != "contention"
+    output = {}
     for policy in ("fifo", "fair"):
-        res = run_once(
+        name = f"{scenario}_{policy}"
+        run = run_once(
             policy,
             seed,
-            gen_contention_workload(seed),
-            mc=mc,
-            mpu=mpu,
-            ql=ql,
-            timeout=timeout,
-            name=f"contention_{policy}",
-            tag=f"contention_{policy}",
+            workload,
+            mc=4 if sustained else 2,
+            mpu=2 if sustained else 1,
+            ql=200,
+            timeout=300 if sustained else 240,
+            name=name,
+            tag=name,
+            capture_overload_share=sustained,
+            output_dir=output_dir,
         )
-        res["scenario"] = "contention"
-        res["policy"] = policy
-        res["max_concurrency"] = mc
-        res["max_per_user"] = mpu
-        comp = res.get("completed_job_share_by_user", {})
-        res["all_users_completed"] = all(u in comp for u in USERS)
-        out[policy] = res
-    return out
-
-
-def run_sustained(seed: int = 1, mc=4, mpu=2, ql=200, n=120, timeout=300) -> dict:
-    """Compare both policies under the same continuous, balanced overload."""
-    out = {}
-    wl = gen_sustained_workload(seed, n=n)
-    arrivals_monotonic = all(wl[i][0] <= wl[i + 1][0] for i in range(len(wl) - 1))
-    for policy in ("fifo", "fair"):
-        res = run_once(
-            policy,
-            seed,
-            wl,
-            mc=mc,
-            mpu=mpu,
-            ql=ql,
-            timeout=timeout,
-            name=f"sustained_{policy}",
-            tag=f"sustained_{policy}",
-            capture_overload_share=True,
+        run["scenario"] = scenario
+        run["all_users_completed"] = all(
+            user in run["completed_job_share_by_user"] for user in USERS
         )
-        res["scenario"] = "sustained"
-        res["policy"] = policy
-        res["arrivals_monotonic"] = arrivals_monotonic
-        res["max_concurrency"] = mc
-        res["max_per_user"] = mpu
-        res["n"] = n
-        comp = res.get("completed_job_share_by_user", {})
-        res["all_users_completed"] = all(u in comp for u in USERS)
-        # processed-work share must be near-equal across users (no starvation).
-        ws = res.get("processed_work_share_by_user") or {}
-        res["work_share_max_delta"] = (
-            round(max(ws.values()) - min(ws.values()), 3) if ws else None
-        )
-        out[policy] = res
-    return out
-
-
-def run_sustained_fairness(
-    seed: int = 1, mc=4, mpu=2, ql=200, n=120, timeout=300
-) -> dict:
-    """Imbalanced sustained overload where Alice submits three times as much work.
-    submits ~3x as many tasks as bob and carol, so alice's backlog dominates the queue
-    while the system stays saturated. Runs BOTH policies on the SAME seed/workload and
-    proves the OTHER users still receive resources during sustained overload (before
-    full drain): bob and carol must hold a NON-ZERO processed-work share (measured
-    mid-overload) under BOTH FIFO and fair — the per-user cap prevents monopolization,
-    FIFO skips a user at its cap — i.e. no starvation under an imbalanced flow."""
-    out = {}
-    wl = gen_sustained_imbalanced_workload(seed, n=n)
-    arrivals_monotonic = all(wl[i][0] <= wl[i + 1][0] for i in range(len(wl) - 1))
-    for policy in ("fifo", "fair"):
-        res = run_once(
-            policy,
-            seed,
-            wl,
-            mc=mc,
-            mpu=mpu,
-            ql=ql,
-            timeout=timeout,
-            name=f"sustained_fairness_{policy}",
-            tag=f"sustained_fairness_{policy}",
-            capture_overload_share=True,
-        )
-        res["scenario"] = "sustained_fairness"
-        res["policy"] = policy
-        res["arrivals_monotonic"] = arrivals_monotonic
-        res["max_concurrency"] = mc
-        res["max_per_user"] = mpu
-        res["n"] = n
-        comp = res.get("completed_job_share_by_user", {})
-        res["all_users_completed"] = all(u in comp for u in USERS)
-        # Check that both minority tenants progress during saturation.
-        ov = res.get("during_overload_work_share_by_user") or {}
-        res["others_got_resources"] = all(ov.get(u, 0) > 0 for u in ("bob", "carol"))
-        out[policy] = res
-    return out
-
-
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--policy", choices=["fifo", "fair"], default=None)
-    ap.add_argument("--both", action="store_true", help="run both policies")
-    ap.add_argument("--seeds", default="1,2,3")
-    ap.add_argument(
-        "--reject", action="store_true", help="run the queue-limit rejection scenario"
-    )
-    ap.add_argument(
-        "--contention", action="store_true", help="run the backlog-contention scenario"
-    )
-    ap.add_argument(
-        "--sustained",
-        action="store_true",
-        help="run the sustained-overload scenario (both policies)",
-    )
-    ap.add_argument(
-        "--sustained-fairness",
-        action="store_true",
-        help="run the imbalanced sustained-overload fairness scenario (both policies)",
-    )
-    args = ap.parse_args()
-
-    seeds = [int(s) for s in args.seeds.split(",")]
-    MEASUREMENTS.mkdir(parents=True, exist_ok=True)
-    report = {}
-
-    if args.reject:
-        report["rejection"] = run_rejection(seed=seeds[0])
-        print("rejection:", json.dumps(report["rejection"]["overall"], indent=1))
-        # Rejection lives in its own file so it can never overwrite the load runs.
-        (MEASUREMENTS / "rejection_results.json").write_text(
-            json.dumps(report, indent=2)
-        )
-        print(f"\nWrote {MEASUREMENTS / 'rejection_results.json'}")
-        return
-
-    if args.contention:
-        report["contention"] = run_contention(seed=seeds[0])
-        print(
-            "contention:",
-            {
-                p: report["contention"][p]["overall"]["completed"]
-                for p in report["contention"]
-            },
-        )
-        (MEASUREMENTS / "contention_results.json").write_text(
-            json.dumps(report, indent=2)
-        )
-        print(f"\nWrote {MEASUREMENTS / 'contention_results.json'}")
-        return
-
-    if args.sustained:
-        report["sustained"] = run_sustained(seed=seeds[0])
-        print(
-            "sustained:",
-            {
-                p: report["sustained"][p]["overall"]["completed"]
-                for p in report["sustained"]
-            },
-        )
-        (MEASUREMENTS / "sustained_results.json").write_text(
-            json.dumps(report, indent=2)
-        )
-        print(f"\nWrote {MEASUREMENTS / 'sustained_results.json'}")
-        return
-
-    if args.sustained_fairness:
-        report["sustained_fairness"] = run_sustained_fairness(seed=seeds[0])
-        print(
-            "sustained_fairness:",
-            {
-                p: report["sustained_fairness"][p]["overall"]["completed"]
-                for p in report["sustained_fairness"]
-            },
-        )
-        (MEASUREMENTS / "sustained_fairness_results.json").write_text(
-            json.dumps(report, indent=2)
-        )
-        print(f"\nWrote {MEASUREMENTS / 'sustained_fairness_results.json'}")
-        return
-
-    policies = ["fifo", "fair"] if (args.both or args.policy is None) else [args.policy]
-    for seed in seeds:
-        for policy in policies:
-            # Four global slots and up to three per tenant create genuine
-            # competition for the same resources while preserving isolation.
-            r = run_once(
-                policy, seed, gen_workload(seed), mc=4, mpu=3, ql=400, burst_start=40.0
+        if sustained:
+            run["n"] = len(workload)
+            run["arrivals_monotonic"] = all(
+                a[0] <= b[0] for a, b in zip(workload, workload[1:])
             )
-            report[f"{policy}_seed{seed}"] = r
-            metrics = r["overall"]
+        if scenario == "sustained":
+            shares = run["processed_work_share_by_user"].values()
+            run["work_share_max_delta"] = round(max(shares) - min(shares), 3)
+        elif scenario == "sustained_fairness":
+            shares = run["during_overload_work_share_by_user"] or {}
+            run["others_got_resources"] = all(
+                shares.get(user, 0) > 0 for user in ("bob", "carol")
+            )
+        output[policy] = run
+    return output
+
+
+def run_batch(
+    scenario: str, seeds: list[int], policies: list[str], output_dir: Path
+) -> None:
+    if scenario == "load":
+        results = run_comparison(seeds, policies, output_dir)
+    elif scenario == "rejection":
+        results = {scenario: run_rejection(seeds[0], output_dir=output_dir)}
+    else:
+        results = {scenario: run_overload_pair(scenario, seeds[0], output_dir)}
+    path = output_dir / f"{scenario}_results.json"
+    path.write_text(json.dumps(results, indent=2) + "\n")
+
+
+def run_comparison(seeds, policies, output_dir):
+    results = {}
+    for index, seed in enumerate(seeds):
+        # Alternate which policy runs first to reduce systematic order effects.
+        for policy in policies if index % 2 == 0 else reversed(policies):
+            result = run_once(
+                policy,
+                seed,
+                gen_workload(seed),
+                mc=4,
+                mpu=3,
+                ql=400,
+                burst_start=40.0,
+                output_dir=output_dir,
+            )
+            results[f"{policy}_seed{seed}"] = result
+            metrics = result["overall"]
             print(
                 f"{policy} seed {seed} · {metrics['succeeded']} succeeded · "
                 f"{metrics['rejected']} rejected · {metrics['expired']} expired · "
                 f"wait p95 {metrics['wait_p95']:.2f} s · "
-                f"peak queue {r['max_queue_len']:.0f} · "
-                f"{metrics['throughput_per_s']:.3f} jobs/s"
+                f"peak queue {result['max_queue_len']:.0f} · "
+                f"{metrics['throughput_per_s']:.3f} jobs/s",
+                flush=True,
             )
-    (MEASUREMENTS / "load_results.json").write_text(json.dumps(report, indent=2))
-    print(f"\nWrote {MEASUREMENTS / 'load_results.json'}")
+    return results
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Run isolated scheduler comparisons.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--policy", choices=["fifo", "fair"])
+    mode.add_argument("--both", action="store_true", help="run both policies")
+    for flag, scenario in (
+        ("--reject", "rejection"),
+        ("--contention", "contention"),
+        ("--sustained", "sustained"),
+        ("--sustained-fairness", "sustained_fairness"),
+    ):
+        mode.add_argument(flag, dest="scenario", action="store_const", const=scenario)
+    parser.add_argument(
+        "--seeds", help="Comma-separated comparison seeds or one overload seed"
+    )
+    parser.add_argument("--output-dir", type=Path)
+    args = parser.parse_args()
+    scenario = args.scenario or "load"
+    default_seeds = [1, 2, 3] if scenario == "load" else [1]
+    try:
+        seeds = [int(s) for s in args.seeds.split(",")] if args.seeds else default_seeds
+    except ValueError:
+        parser.error("Provide comma-separated integer seeds")
+    if len(set(seeds)) != len(seeds):
+        parser.error("Each seed must be unique")
+    if scenario != "load" and len(seeds) != 1:
+        parser.error("Overload scenarios accept one seed")
+    policies = [args.policy] if args.policy else ["fifo", "fair"]
+    custom = args.policy or seeds != default_seeds
+    target = args.output_dir or (DATA / "manual" if custom else MEASUREMENTS)
+    target.mkdir(parents=True, exist_ok=True)
+    # Keep incomplete runs away from the previous observations. Publish CSV
+    # files first so a summary never refers to measurements still in staging.
+    with TemporaryDirectory(dir=target, prefix=".staging-") as staging:
+        output = Path(staging)
+        run_batch(scenario, seeds, policies, output)
+        for item in sorted(output.iterdir(), key=lambda p: p.suffix):
+            item.replace(target / item.name)
+    print(f"Wrote {scenario} measurements in {target}")
 
 
 if __name__ == "__main__":
