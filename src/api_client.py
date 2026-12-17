@@ -54,6 +54,15 @@ class HarnessClient:
         response = self._http.get(f"{self.base}/jobs/{job_id}/report")
         return response.raise_for_status().text
 
+    def activity(self, job_id: str, limit: int = 20) -> dict:
+        return (
+            self._http.get(
+                f"{self.base}/jobs/{job_id}/activity", params={"limit": limit}
+            )
+            .raise_for_status()
+            .json()
+        )
+
     def list_jobs(self) -> list:
         return self._http.get(f"{self.base}/jobs").raise_for_status().json()
 

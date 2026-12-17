@@ -39,6 +39,8 @@ def _wait(client, jid, wanted, timeout=120):
         s = client.get_job(jid)["body"]
         if s["state"] in wanted:
             return s
+        if s["state"] in (*TERMINAL, "REJECTED"):
+            pytest.fail(f"{jid} reached {s['state']} while waiting for {wanted}")
         time.sleep(0.2)
     raise TimeoutError(f"{jid} not in {wanted}")
 
@@ -1447,8 +1449,7 @@ def test_rejected_job_never_rerun(client):
     ql = client.load().get("queue_limit")
     rejected_key = None
     rejected_jid = None
-    # Overflow the queue to force a rejection (kept last, so the residue drains in
-    # the suite teardown).
+    # Fill the admission limit, then release the slots before the next test.
     for i in range(ql + 5):
         k = f"itest-rej-{uuid.uuid4().hex[:8]}-{i}"
         r = client.create_job("u1", idempotency_key=k, job_class="short")
@@ -1466,3 +1467,52 @@ def test_rejected_job_never_rerun(client):
     assert not client.get_job(rejected_jid)["body"].get(
         "publication"
     )  # never published
+    assert _drain_active(client)
+
+
+def test_relay_submits_committed_job_without_http_retry(client):
+    """Simulate API death immediately after commit, before the first signal."""
+    from dataclasses import asdict
+
+    from src.models import JobSpec
+
+    now = datetime.now(timezone.utc)
+    jid = f"job-{uuid.uuid4().hex}"
+    spec = JobSpec(
+        job_id=jid,
+        tenant_id="interrupted",
+        request="Which retrieval metrics are useful?",
+        created_iso=now.isoformat(),
+        deadline_iso=(now + timedelta(minutes=2)).isoformat(),
+    )
+    registry = _registry()
+    try:
+        registry.create_or_get("interrupted-" + jid, asdict(spec))
+        _wait(client, jid, {"WAITING_EVENT"})
+        assert not any(row["job_id"] == jid for row in registry.pending_submissions())
+        client.cancel(jid)
+        result = _wait(client, jid, {"CANCELLED"})
+        assert result["terminal_transitions"] == 1
+    finally:
+        registry.close()
+
+
+def test_activity_exposes_attempts_without_event_payloads(client):
+    jid = client.create_job("history", idempotency_key=uuid.uuid4().hex)["body"][
+        "job_id"
+    ]
+    approval = _wait(client, jid, {"WAITING_EVENT"})["pending_approval_id"]
+    event = uuid.uuid4().hex
+    for _ in range(2):
+        client.approve(jid, approval, event_id=event)
+    _wait(client, jid, {"SUCCEEDED"})
+    summary = client.activity(jid, limit=1)
+    assert summary["has_earlier"]
+    assert summary["finished_attempts"] > 0
+    assert summary["work_seconds"] > 0
+    assert len(summary["deliveries"]) == 1
+    latest = summary["deliveries"][0]
+    assert latest["event_id"] == event
+    assert latest["attempt_no"] == 2
+    assert "payload" not in latest
+    assert [row["attempt_no"] for row in client.activity(jid)["deliveries"]] == [2, 1]

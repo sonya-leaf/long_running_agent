@@ -48,6 +48,7 @@ class TemporalClient:
 
         fresh = {
             "__scheduler_state": True,
+            "arrival_order": {},
             "policy": self.policy,
             "max_concurrency": self.max_concurrency,
             "max_per_user": self.max_per_user,
@@ -68,14 +69,20 @@ class TemporalClient:
     async def scheduler_load(self):
         try:
             return await self.client.get_workflow_handle(self.scheduler_id).query(
-                "get_load"
+                "get_load", rpc_timeout=timedelta(seconds=4)
             )
         except Exception:
             return None
 
     async def submit_job(self, spec: models.JobSpec) -> None:
-        await self.ensure_scheduler()
-        await self.client.get_workflow_handle(self.scheduler_id).signal("submit", spec)
+        handle = self.client.get_workflow_handle(self.scheduler_id)
+        try:
+            await handle.signal("submit", spec)
+        except RPCError as exc:
+            if exc.status != RPCStatusCode.NOT_FOUND:
+                raise
+            await self.ensure_scheduler()
+            await handle.signal("submit", spec)
 
     async def get_admission(self, job_id: str) -> str:
         """Authoritative, durable admission decision made by the scheduler for a

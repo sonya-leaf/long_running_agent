@@ -151,3 +151,93 @@ def test_legacy_ca_support_keeps_host_and_chain_checks(monkeypatch):
     assert context.check_hostname
     assert context.verify_mode == ssl.CERT_REQUIRED
     assert not context.verify_flags & ssl.VERIFY_X509_STRICT
+
+
+@pytest.mark.parametrize("policy", ["fifo", "fair"])
+def test_simultaneous_arrivals_follow_signal_order_through_rollover(
+    monkeypatch, policy
+):
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(workflows, "_now", lambda: now)
+    scheduler = workflows.SchedulerWorkflow()
+    scheduler.policy_name = policy
+    scheduler.max_concurrency = scheduler.max_per_user = 1
+    scheduler._ready = True
+    for jid in ("z", "b", "a"):
+        asyncio.run(scheduler.submit(JobSpec(jid, "alice")))
+    restored = workflows.SchedulerWorkflow()
+    restored._restore(scheduler._snapshot())
+    assert restored._pick_next() == ("new", "alice", "z")
+    restored._forget("z")
+    assert restored._pick_next() == ("new", "alice", "b")
+    assert "z" not in restored.arrival_order
+
+
+def test_new_deadline_expires_while_dispatch_is_suspended(monkeypatch):
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(workflows, "_now", lambda: now)
+    scheduler = workflows.SchedulerWorkflow()
+    scheduler._ready = True
+    scheduler.max_concurrency = scheduler.max_per_user = 2
+    scheduled, recorded = [], []
+
+    async def start(jid):
+        nonlocal now
+        scheduled.append(jid)
+        now += timedelta(seconds=2)
+
+    async def record(_, jid, state, *args):
+        recorded.append((jid, state))
+
+    monkeypatch.setattr(scheduler, "_start_child", start)
+    monkeypatch.setattr(scheduler, "_run_scheduler_activity", record)
+    asyncio.run(scheduler.submit(JobSpec("a", "alice")))
+    deadline = (now + timedelta(seconds=1)).isoformat()
+    asyncio.run(scheduler.submit(JobSpec("b", "alice", deadline_iso=deadline)))
+    asyncio.run(scheduler._dispatch())
+    assert scheduled == ["a"]
+    assert recorded == [("b", "TIMED_OUT")]
+
+
+@pytest.mark.parametrize("admission", ["pending", "admitted", "rejected"])
+def test_submission_recovery_resolves_crash_window(tmp_path, admission):
+    from src.api_server import _recover_submissions
+
+    class Temporal:
+        sent = []
+
+        async def get_admission(self, job):
+            return admission
+
+        async def submit_job(self, spec):
+            self.sent.append(spec)
+
+    path = tmp_path / "jobs.db"
+    db = JobRegistry(path)
+    spec = JobSpec("id", "alice", request="preserve the original question")
+    db.create_or_get("key", asdict(spec))
+    db.close()
+    db = JobRegistry(path)
+    client = Temporal()
+    for _ in range(2):
+        asyncio.run(_recover_submissions(client, db, {}))
+    assert client.sent == ([spec] if admission == "pending" else [])
+    assert db.pending_submissions() == []
+    db.close()
+
+
+def test_unavailable_admission_does_not_block_other_submissions(tmp_path):
+    from src.api_server import _recover_submissions
+
+    class Temporal:
+        async def get_admission(self, job):
+            if job == "first":
+                raise TimeoutError
+            return "admitted"
+
+    db = JobRegistry(tmp_path / "jobs.db")
+    for jid in ["first", "second"]:
+        db.create_or_get(jid, asdict(JobSpec(jid, "alice")))
+    asyncio.run(_recover_submissions(Temporal(), db, {}))
+    assert [row["job_id"] for row in db.pending_submissions()] == ["first"]
+    db.close()

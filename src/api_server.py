@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from weakref import WeakValueDictionary
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -49,10 +49,16 @@ async def lifespan(app: FastAPI):
     app.state.admissions = asyncio.Semaphore(8)
     app.state.creations = WeakValueDictionary()
     relay = asyncio.create_task(_outbox_relay(tc, registry, app.state.deliveries))
+    submissions = asyncio.create_task(
+        _submission_relay(tc, registry, app.state.creations)
+    )
     try:
         yield
     finally:
         relay.cancel()
+        submissions.cancel()
+        with suppress(asyncio.CancelledError):
+            await submissions
         with suppress(asyncio.CancelledError):
             await relay
         registry.close()
@@ -177,8 +183,14 @@ async def _admit(req: CreateJobRequest, key: str) -> JSONResponse:
                 current = registry.get(job_id)
                 if current["status"] in _TERMINAL_OR_REJECTED:
                     return _replay(current)
-                await tc.submit_job(spec)
-                admission = await _await_admission(tc, registry, job_id)
+                if current["status"] == models.JobState.QUEUED:
+                    await tc.submit_job(spec)
+                    registry.confirm_submission(job_id)
+                    admission = await _await_admission(tc, registry, job_id)
+                else:
+                    admission = "admitted"
+            elif existing:
+                registry.confirm_submission(job_id)
     except Exception:
         logger.exception("Admission unavailable for job %s", job_id)
         return JSONResponse(
@@ -265,6 +277,15 @@ async def read_report(job_id: str):
     if not content:
         raise HTTPException(409, "no draft or publication available")
     return content
+
+
+@app.get("/jobs/{job_id}/activity")
+async def job_activity(job_id: str, limit: int = Query(20, ge=1, le=100)):
+    """List recent event attempts and work recorded on disk, newest first."""
+    registry = app.state.registry
+    if registry.get(job_id) is None:
+        raise HTTPException(404, "job not found")
+    return registry.activity_summary(job_id, limit)
 
 
 @app.get("/jobs")
@@ -430,6 +451,39 @@ def _row_to_status(row: dict) -> dict:
         "job_class": row.get("job_class"),
         "priority": row.get("priority"),
     }
+
+
+async def _recover_submissions(
+    tc: TemporalClient, registry: JobRegistry, locks
+) -> None:
+    """Resolve the crash window between the local commit and Temporal Signal."""
+    for row in registry.pending_submissions():
+        lock = locks.setdefault(row["idempotency_key"], asyncio.Lock())
+        if lock.locked():
+            continue
+        job_id = row["job_id"]
+        try:
+            async with lock, asyncio.timeout(12):
+                admission = await tc.get_admission(job_id)
+                current = registry.get(job_id)
+                if (
+                    admission == "pending"
+                    and current["status"] == models.JobState.QUEUED
+                ):
+                    await tc.submit_job(_spec_from_row(current))
+                registry.confirm_submission(job_id)
+                logger.info("Recovered interrupted admission for %s", job_id)
+        except Exception:
+            logger.warning("Will retry admission for %s", job_id, exc_info=True)
+
+
+async def _submission_relay(tc: TemporalClient, registry: JobRegistry, locks) -> None:
+    while True:
+        try:
+            await _recover_submissions(tc, registry, locks)
+        except Exception:
+            logger.warning("Will retry interrupted submissions", exc_info=True)
+        await asyncio.sleep(2)
 
 
 async def _relay_once(

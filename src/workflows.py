@@ -734,6 +734,8 @@ class SchedulerWorkflow:
         self.pending_ids: set = (
             set()
         )  # O(1) membership only; never iterated for ordering
+        # Multiple signals can share a workflow timestamp. Preserve their order.
+        self.arrival_order: dict[str, int] | None = {}
         self.admitted_total: int = 0
         self.rejected_total: int = 0
         self.completed_total: int = 0
@@ -816,6 +818,8 @@ class SchedulerWorkflow:
         self.enqueued_at[spec.job_id] = _now()
         self.deadline_by_job[spec.job_id] = self._deadline_of(spec)
         self.admitted_total += 1
+        if self.arrival_order is not None:
+            self.arrival_order[spec.job_id] = self.admitted_total
         self.admission[spec.job_id] = "admitted"
         self._bound_admission()
         # Honor a cancel that arrived before the submit signal.
@@ -929,6 +933,8 @@ class SchedulerWorkflow:
 
     def _forget(self, job_id: str) -> None:
         """Drop a completed job from operational state, keeping aggregate counters."""
+        if self.arrival_order is not None:
+            self.arrival_order.pop(job_id, None)
         self.job_specs.pop(job_id, None)
         self.job_user.pop(job_id, None)
         self.job_mode.pop(job_id, None)
@@ -1233,6 +1239,7 @@ class SchedulerWorkflow:
             "running_per_user": dict(self.running_per_user),
             "last_user": self.last_user,
             "pending_ids": sorted(self.pending_ids),
+            "arrival_order": self.arrival_order,
             "admitted_total": self.admitted_total,
             "rejected_total": self.rejected_total,
             "completed_total": self.completed_total,
@@ -1275,6 +1282,9 @@ class SchedulerWorkflow:
         self.running_per_user = dict(snap.get("running_per_user", {}))
         self.last_user = snap.get("last_user")
         self.pending_ids = set(snap.get("pending_ids", []))
+        # Older histories used the job ID as a tiebreaker. Keep replay stable.
+        order = snap.get("arrival_order")
+        self.arrival_order = dict(order) if order is not None else None
         self.admitted_total = snap.get("admitted_total", 0)
         self.rejected_total = snap.get("rejected_total", 0)
         self.completed_total = snap.get("completed_total", 0)
@@ -1325,6 +1335,14 @@ class SchedulerWorkflow:
                 self.job_mode[jid] = "running"
                 await self._grant(jid)
             else:  # new
+                # A child start or slot grant can yield to another Workflow Task.
+                if (
+                    self.arrival_order is not None
+                    and jid in self.deadline_by_job
+                    and self.deadline_by_job[jid] <= _now()
+                ):
+                    await self._expire_queued()
+                    continue
                 # Dequeue before starting so the loop cannot select it twice.
                 self._dequeue_new(jid, user)
                 self.running.add(jid)
@@ -1353,47 +1371,32 @@ class SchedulerWorkflow:
         if len(self.running) >= self.max_concurrency:
             return None
 
-        def _cands(u: str) -> list[tuple[datetime, str, str]]:
-            out = [
-                (self._enqueued_at(jid), jid, "new") for jid in self.pending.get(u, [])
-            ]
-            for jid in self.resume_pending:
-                if self.job_user.get(jid) == u and jid not in self.running:
-                    out.append((self._enqueued_at(jid), jid, "resume"))
-            return out
+        # Approved jobs keep their original admission age. Build a single
+        # oldest-eligible candidate per tenant for both scheduling policies.
+        eligible: dict[str, tuple[datetime, int, str, str]] = {}
 
-        users = sorted(
-            {u for u in self.pending if self.pending.get(u)}
-            | {u for u in (self.job_user.get(j) for j in self.resume_pending) if u}
-        )
-        if not users:
+        def consider(user: str, job_id: str, kind: str) -> None:
+            if self.running_per_user.get(user, 0) >= self.max_per_user:
+                return
+            order = (self.arrival_order or {}).get(job_id, 0)
+            rank = (self._enqueued_at(job_id), order, job_id, kind)
+            if user not in eligible or rank < eligible[user]:
+                eligible[user] = rank
+
+        for user, pending in self.pending.items():
+            for job_id in pending:
+                consider(user, job_id, "new")
+        for job_id in self.resume_pending:
+            if job_id not in self.running and job_id in self.job_user:
+                consider(self.job_user[job_id], job_id, "resume")
+
+        if not eligible:
             return None
-
-        if self.policy_name != "fair":
-            # FIFO: globally oldest candidate regardless of user (skipping users at
-            # their per-user cap so a user cannot exceed its limit).
-            best = None
-            for u in users:
-                if self.running_per_user.get(u, 0) >= self.max_per_user:
-                    continue
-                for ts, jid, kind in _cands(u):
-                    if best is None or (ts, jid) < (best[0], best[1]):
-                        best = (ts, jid, kind, u)
-            if best is None:
-                return None
-            ts, jid, kind, u = best
-            return (kind, u, jid)
-
-        # Fair: round-robin across users, oldest within a user.
-        # Keep the cursor even when the previous tenant has drained its queue.
-        start = bisect_right(users, self.last_user) if self.last_user else 0
-        ordered_users = users[start:] + users[:start]
-        for u in ordered_users:
-            if self.running_per_user.get(u, 0) >= self.max_per_user:
-                continue
-            cands = _cands(u)
-            if not cands:
-                continue
-            _, jid, kind = min(cands, key=lambda c: (c[0], c[1]))
-            return (kind, u, jid)
-        return None
+        if self.policy_name == "fair":
+            users = sorted(eligible)
+            index = bisect_right(users, self.last_user) if self.last_user else 0
+            user = users[index % len(users)]
+        else:
+            user = min(eligible, key=eligible.__getitem__)
+        _, _, job_id, kind = eligible[user]
+        return kind, user, job_id

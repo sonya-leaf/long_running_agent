@@ -33,6 +33,13 @@ class JobRegistry:
                 spec_json TEXT
             )"""
         )
+        # A crash after accepting HTTP input must not strand an unsignaled job.
+        # Only new submissions enter this table. Never resubmit legacy jobs.
+        self._conn.execute(
+            """CREATE TABLE IF NOT EXISTS pending_submissions (
+                job_id TEXT PRIMARY KEY REFERENCES jobs(job_id)
+            )"""
+        )
         self._conn.execute(
             """CREATE TABLE IF NOT EXISTS publications (
                 publication_id TEXT PRIMARY KEY,
@@ -115,9 +122,13 @@ class JobRegistry:
                         json.dumps(spec),
                     ),
                 )
-                self._conn.commit()
                 if cur.rowcount:
+                    self._conn.execute(
+                        "INSERT INTO pending_submissions VALUES (?)", (spec["job_id"],)
+                    )
+                    self._conn.commit()
                     return spec["job_id"], True, None
+                self._conn.commit()
                 row = self._conn.execute(
                     "SELECT * FROM jobs WHERE idempotency_key=?", (key,)
                 ).fetchone()
@@ -125,6 +136,21 @@ class JobRegistry:
             except Exception:
                 self._conn.rollback()
                 raise
+
+    def pending_submissions(self) -> list[dict]:
+        """Return the original durable input for each unacknowledged submit."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT jobs.* FROM pending_submissions JOIN jobs USING (job_id) "
+                "ORDER BY jobs.rowid"
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def confirm_submission(self, job_id: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "DELETE FROM pending_submissions WHERE job_id=?", (job_id,)
+            )
 
     def get_by_idempotency_key(self, key: str) -> Optional[dict]:
         with self._lock:
@@ -164,6 +190,12 @@ class JobRegistry:
             # A delayed/retried Activity cannot reopen a finished job.
             placeholders = ",".join("?" for _ in FINAL)
             with self._conn:
+                # Even if the original signal response was lost, a projection
+                # from a worker proves that the scheduler received this job.
+                if status != JobState.QUEUED:
+                    self._conn.execute(
+                        "DELETE FROM pending_submissions WHERE job_id=?", (job_id,)
+                    )
                 cursor = self._conn.execute(
                     f"UPDATE jobs SET {', '.join(fields)} WHERE job_id=? "
                     f"AND status NOT IN ({placeholders})",
@@ -397,6 +429,26 @@ class JobRegistry:
                     (job_id,),
                 ).fetchall()
             return [dict(r) for r in rows]
+
+    def activity_summary(self, job_id: str, limit: int) -> dict:
+        """Bound the activity panel independently of a job's lifetime."""
+        with self._lock:
+            work = self._conn.execute(
+                "SELECT attempts, work_seconds FROM job_work WHERE job_id=?",
+                (job_id,),
+            ).fetchone()
+            deliveries = self._conn.execute(
+                "SELECT event_id, event_type, outcome, received_iso, attempt_no "
+                "FROM event_deliveries WHERE job_id=? ORDER BY id DESC LIMIT ?",
+                (job_id, limit + 1),
+            ).fetchall()
+        return {
+            "job_id": job_id,
+            "finished_attempts": work["attempts"] if work else 0,
+            "work_seconds": round(work["work_seconds"], 3) if work else 0,
+            "deliveries": [dict(row) for row in deliveries[:limit]],
+            "has_earlier": len(deliveries) > limit,
+        }
 
     def count_redeliveries(self) -> int:
         """Total number of extra deliveries beyond the first for each event_id."""
