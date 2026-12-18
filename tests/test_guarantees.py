@@ -257,3 +257,69 @@ def test_recent_activity_is_scoped_to_one_job_and_omits_payloads(tmp_path):
     assert all("payload" not in row for row in rows)
     assert not registry.activity_summary("b", limit=25)["has_earlier"]
     registry.close()
+
+
+def test_waiting_snapshot_is_atomic_and_immutable_after_completion(tmp_path):
+    registry = JobRegistry(tmp_path / "jobs.db")
+    registry.create_or_get("key", asdict(JobSpec("id", "alice")))
+    details = {"job_id": "id", "state": "WAITING_EVENT", "pending_approval_id": "a1"}
+    with pytest.raises(ValueError, match="identity"):
+        registry.update_status("id", "RUNNING", details=details)
+    assert registry.get("id")["status"] == "QUEUED"
+    registry.update_status("id", "WAITING_EVENT", details=details, draft="draft")
+    registry.close()
+    registry = JobRegistry(tmp_path / "jobs.db")
+    assert registry.job_view("id") == {"details": details, "draft": "draft"}
+    registry.update_status("id", "RUNNING")
+    assert registry.job_view("id") is None
+    final = {"job_id": "id", "state": "SUCCEEDED"}
+    registry.update_status("id", "SUCCEEDED", details=final)
+    assert not registry.update_status(
+        "id", "WAITING_EVENT", details=details, draft="stale"
+    )
+    assert registry.job_view("id") == {"details": final, "draft": None}
+    registry.close()
+
+
+@pytest.mark.parametrize(
+    ("state", "outcome"),
+    [("QUEUED", "invalid_state_queued"), ("SUCCEEDED", "ignored_terminal")],
+)
+def test_api_crash_before_ack_does_not_enqueue_local_rejection(
+    tmp_path, monkeypatch, state, outcome
+):
+    from src.api_server import _register_and_deliver, app
+
+    registry = JobRegistry(tmp_path / "jobs.db")
+    registry.create_or_get("key", asdict(JobSpec("id", "alice")))
+    registry.update_status("id", state)
+    monkeypatch.setattr(app.state, "registry", registry, raising=False)
+    monkeypatch.setattr(app.state, "temporal", object(), raising=False)
+
+    def simulate_crash(*args):
+        raise RuntimeError("API stopped")
+
+    monkeypatch.setattr(registry, "update_delivery_outcome", simulate_crash)
+    request = EventRequest(event_id="event", event_type="test_event")
+    with pytest.raises(RuntimeError, match="API stopped"):
+        asyncio.run(_register_and_deliver("id", request))
+    registry.close()
+    reopened = JobRegistry(tmp_path / "jobs.db")
+    assert reopened.pending_deliveries() == []
+    assert reopened.get_event_deliveries("id")[0]["outcome"] == outcome
+    assert reopened.register_event("event", "id", "test_event", {}, "")[2] == outcome
+    reopened.close()
+
+
+def test_job_history_records_failed_and_successful_retries(tmp_path):
+    registry = JobRegistry(tmp_path / "jobs.db")
+    registry.create_or_get("key", asdict(JobSpec("id", "alice")))
+    registry.record_work("id", 1.25, step="publish", attempt=1, outcome="failed")
+    registry.record_work("id", 0.75, step="publish", attempt=2)
+    summary = registry.activity_summary("id", limit=1)
+    assert summary["has_earlier_steps"]
+    assert summary["work_seconds"] == 2
+    assert summary["finished_attempts"] == 2
+    assert summary["steps"][0]["attempt"] == 2
+    assert registry.activity_summary("id", 2)["steps"][1]["outcome"] == "failed"
+    registry.close()

@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
@@ -62,7 +63,6 @@ class Activities:
                 await asyncio.sleep(0.2)
 
     def _maybe_fail(self, step: str) -> None:
-        # The attempt was already counted by _start_correlate().
         if self.permanent_step == step:
             raise agent.PermanentError(f"permanent error injected on step '{step}'")
         n = self.transient_plan.get(step, 0)
@@ -74,21 +74,39 @@ class Activities:
                     f"transient error {count + 1}/{n} injected on step '{step}'"
                 )
 
-    def _start_correlate(self, step: str, job_id: str) -> None:
-        # Log before the sync gate so killed attempts are still counted.
-        metrics.correlate(job_id, step, activity.info().attempt, "", "start")
-
     def _llm(self) -> agent.LLMClient | agent.MockLLM:
         return agent.build_llm(coverage_rate=self.coverage_rate)
 
-    def _log_step(self, step: str, job_id: str, tenant_id: str = "") -> None:
-        metrics.structured_log(
-            kind="activity",
-            step=step,
-            job_id=job_id,
-            tenant_id=tenant_id,
-            attempt=activity.info().attempt,
-        )
+    @asynccontextmanager
+    async def _attempt(self, step: str, job_id: str, tenant_id: str):
+        """Keep start evidence even if the worker dies before recording duration."""
+        attempt = activity.info().attempt
+        metrics.correlate(job_id, step, attempt, "", "start")
+        await self._sync_gate(step)
+        started = time.perf_counter()
+        outcome = "failed"
+        try:
+            self._maybe_fail(step)
+            metrics.structured_log(
+                kind="activity",
+                step=step,
+                job_id=job_id,
+                tenant_id=tenant_id,
+                attempt=attempt,
+            )
+            yield
+            outcome = "completed"
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+            raise
+        finally:
+            self.registry.record_work(
+                job_id,
+                time.perf_counter() - started,
+                step=step,
+                attempt=attempt,
+                outcome=outcome,
+            )
 
     async def record_status(
         self,
@@ -98,6 +116,8 @@ class Activities:
         started_iso: str = "",
         completed_iso: str = "",
         run_id: str = "",
+        details: dict | None = None,
+        draft: str | None = None,
     ) -> None:
         row = self.registry.get(job_id)
         before = row["status"] if row else None
@@ -108,6 +128,8 @@ class Activities:
             error=error,
             started_iso=started_iso,
             completed_iso=completed_iso,
+            details=details,
+            draft=draft,
         )
         if not updated:
             return
@@ -122,40 +144,20 @@ class Activities:
 
     async def search_step(self, spec, request, queries, delay):
         spec = models.as_obj(spec, models.JobSpec)
-        self._start_correlate("search", spec.job_id)
-        await self._sync_gate("search")
-        t0 = time.perf_counter()
-        try:
-            self._maybe_fail("search")
-            self._log_step("search", spec.job_id, spec.tenant_id)
+        async with self._attempt("search", spec.job_id, spec.tenant_id):
             await _sleep_with_heartbeat(delay)
             return await self.search.search(
                 request, _seed(request), 0.0, list(queries or [])
             )
-        finally:
-            self.registry.record_work(spec.job_id, time.perf_counter() - t0)
 
     async def save_report_step(self, job_id, tenant_id, report):
-        self._start_correlate("save_report", job_id)
-        await self._sync_gate("save_report")
-        t0 = time.perf_counter()
-        try:
-            self._log_step("save_report", job_id, tenant_id)
+        async with self._attempt("save_report", job_id, tenant_id):
             return self.report_store.save(job_id, report)
-        finally:
-            self.registry.record_work(job_id, time.perf_counter() - t0)
 
     async def publish_step(self, job_id, tenant_id, report, delay):
-        self._start_correlate("publish", job_id)
-        await self._sync_gate("publish")
-        t0 = time.perf_counter()
-        try:
-            self._maybe_fail("publish")
-            self._log_step("publish", job_id, tenant_id)
+        async with self._attempt("publish", job_id, tenant_id):
             await _sleep_with_heartbeat(delay)
             return await self.publication.publish(job_id, report, 0.0)
-        finally:
-            self.registry.record_work(job_id, time.perf_counter() - t0)
 
 
 # Module-global activity instance, set by configure() (worker entrypoint).
@@ -182,9 +184,11 @@ async def record_status(
     started_iso: str = "",
     completed_iso: str = "",
     run_id: str = "",
+    details: dict | None = None,
+    draft: str | None = None,
 ) -> None:
     await _get_a().record_status(
-        job_id, status, error, started_iso, completed_iso, run_id
+        job_id, status, error, started_iso, completed_iso, run_id, details, draft
     )
 
 
@@ -196,16 +200,9 @@ async def literature_step(
 
     a = _get_a()
     spec = models.as_obj(spec, models.JobSpec)
-    a._start_correlate(operation, spec.job_id)
-    await a._sync_gate(operation)
-    t0 = time.perf_counter()
-    try:
-        a._maybe_fail(operation)
-        a._log_step(operation, spec.job_id, spec.tenant_id)
+    async with a._attempt(operation, spec.job_id, spec.tenant_id):
         await _sleep_with_heartbeat(delay)
         return await execute(a._llm(), operation, spec.request, data)
-    finally:
-        a.registry.record_work(spec.job_id, time.perf_counter() - t0)
 
 
 @activity.defn

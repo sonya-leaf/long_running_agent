@@ -1,6 +1,7 @@
 import json
 import sqlite3
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -39,6 +40,28 @@ class JobRegistry:
             """CREATE TABLE IF NOT EXISTS pending_submissions (
                 job_id TEXT PRIMARY KEY REFERENCES jobs(job_id)
             )"""
+        )
+        self._conn.execute(
+            """CREATE TABLE IF NOT EXISTS job_views (
+                job_id TEXT PRIMARY KEY REFERENCES jobs(job_id),
+                status TEXT NOT NULL,
+                details TEXT NOT NULL,
+                draft TEXT
+            )"""
+        )
+        self._conn.execute(
+            """CREATE TABLE IF NOT EXISTS finished_steps (
+                id INTEGER PRIMARY KEY,
+                job_id TEXT NOT NULL,
+                step TEXT NOT NULL,
+                attempt INTEGER NOT NULL,
+                duration_s REAL NOT NULL,
+                outcome TEXT NOT NULL,
+                finished_iso TEXT NOT NULL
+            )"""
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS steps_by_job ON finished_steps(job_id, id)"
         )
         self._conn.execute(
             """CREATE TABLE IF NOT EXISTS publications (
@@ -176,6 +199,8 @@ class JobRegistry:
         error: str = "",
         started_iso: str = "",
         completed_iso: str = "",
+        details: dict | None = None,
+        draft: str | None = None,
     ) -> bool:
         with self._lock:
             fields = ["status=?"]
@@ -190,6 +215,10 @@ class JobRegistry:
                 fields.append("completed_iso=?")
                 args.append(completed_iso)
             args.append(job_id)
+            if details is not None and (
+                details.get("job_id") != job_id or details.get("state") != status
+            ):
+                raise ValueError("Projection identity or state mismatch")
             # A delayed/retried Activity cannot reopen a finished job.
             placeholders = ",".join("?" for _ in FINAL)
             with self._conn:
@@ -204,7 +233,37 @@ class JobRegistry:
                     f"AND status NOT IN ({placeholders})",
                     (*args, *FINAL),
                 )
-            return cursor.rowcount == 1
+                if cursor.rowcount == 0:
+                    return False
+                # The approval view is committed atomically with WAITING_EVENT.
+                # Never serve an obsolete draft after leaving the wait.
+                if details is not None:
+                    self._conn.execute(
+                        "INSERT OR REPLACE INTO job_views VALUES (?, ?, ?, ?)",
+                        (
+                            job_id,
+                            status,
+                            json.dumps(details),
+                            draft if status == JobState.WAITING_EVENT else None,
+                        ),
+                    )
+                else:
+                    self._conn.execute(
+                        "DELETE FROM job_views WHERE job_id=?", (job_id,)
+                    )
+                return True
+
+    def job_view(self, job_id: str) -> dict | None:
+        """Only read a snapshot matching the current committed job state."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT details, draft FROM job_views JOIN jobs USING(job_id, status) "
+                "WHERE job_id=?",
+                (job_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return {"details": json.loads(row["details"]), "draft": row["draft"]}
 
     def list_all(self) -> list[dict]:
         with self._lock:
@@ -319,6 +378,7 @@ class JobRegistry:
         payload: dict,
         received_iso: str,
         awaiting_approval: bool | None = None,
+        initial_outcome: str = "delivering",
     ):
         """Register and append an event delivery in one SQLite transaction.
 
@@ -344,7 +404,9 @@ class JobRegistry:
                         stored = json.loads(row["payload"])
                     except Exception:
                         stored = {}
-                    if row["event_type"] != event_type or stored != payload:
+                    if row["event_type"] != event_type or json.dumps(
+                        stored, sort_keys=True
+                    ) != json.dumps(payload, sort_keys=True):
                         self._conn.rollback()
                         return ("conflict_envelope_mismatch", None, None, None)
                     # Preserve the first registration's approval eligibility.
@@ -353,12 +415,7 @@ class JobRegistry:
                         if row["awaiting_approval"] is None
                         else bool(row["awaiting_approval"])
                     )
-                    prev = self._conn.execute(
-                        "SELECT outcome FROM event_deliveries WHERE "
-                        "event_id=? ORDER BY id DESC LIMIT 1",
-                        (event_id,),
-                    ).fetchone()
-                    prev_outcome = prev["outcome"] if prev else None
+                    prev_outcome = row["outcome"]
                     did = self._append_delivery(
                         event_id,
                         job_id,
@@ -382,7 +439,7 @@ class JobRegistry:
                         event_type,
                         json.dumps(payload),
                         received_iso,
-                        "delivering",
+                        initial_outcome,
                         self._flag(awaiting_approval),
                     ),
                 )
@@ -392,7 +449,7 @@ class JobRegistry:
                     event_type,
                     payload,
                     received_iso,
-                    "delivering",
+                    initial_outcome,
                     awaiting_approval,
                 )
                 self._conn.commit()
@@ -440,6 +497,11 @@ class JobRegistry:
                 "SELECT attempts, work_seconds FROM job_work WHERE job_id=?",
                 (job_id,),
             ).fetchone()
+            steps = self._conn.execute(
+                "SELECT step, attempt, duration_s, outcome, finished_iso "
+                "FROM finished_steps WHERE job_id=? ORDER BY id DESC LIMIT ?",
+                (job_id, limit + 1),
+            ).fetchall()
             deliveries = self._conn.execute(
                 "SELECT event_id, event_type, outcome, received_iso, attempt_no "
                 "FROM event_deliveries WHERE job_id=? ORDER BY id DESC LIMIT ?",
@@ -449,6 +511,8 @@ class JobRegistry:
             "job_id": job_id,
             "finished_attempts": work["attempts"] if work else 0,
             "work_seconds": round(work["work_seconds"], 3) if work else 0,
+            "steps": [dict(row) for row in steps[:limit]],
+            "has_earlier_steps": len(steps) > limit,
             "deliveries": [dict(row) for row in deliveries[:limit]],
             "has_earlier": len(deliveries) > limit,
         }
@@ -462,7 +526,15 @@ class JobRegistry:
             ).fetchone()
             return int(row["n"])
 
-    def record_work(self, job_id: str, seconds: float) -> None:
+    def record_work(
+        self,
+        job_id: str,
+        seconds: float,
+        *,
+        step: str = "",
+        attempt: int = 1,
+        outcome: str = "completed",
+    ) -> None:
         """Accumulate activity execution time for a job (per-tenant work tally)."""
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
@@ -471,6 +543,20 @@ class JobRegistry:
                     "SELECT tenant_id FROM jobs WHERE job_id=?", (job_id,)
                 ).fetchone()
                 tenant = row["tenant_id"] if row else ""
+                if step:
+                    self._conn.execute(
+                        "INSERT INTO finished_steps "
+                        "(job_id, step, attempt, duration_s, outcome, finished_iso) "
+                        "VALUES (?, ?, ?, ?, ?, ?)",
+                        (
+                            job_id,
+                            step,
+                            attempt,
+                            seconds,
+                            outcome,
+                            datetime.now(timezone.utc).isoformat(),
+                        ),
+                    )
                 self._conn.execute(
                     "INSERT INTO job_work (job_id, tenant_id, "
                     "work_seconds, attempts) VALUES (?,?,?,1) "

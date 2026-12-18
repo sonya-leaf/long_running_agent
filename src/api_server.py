@@ -253,13 +253,25 @@ def _merge_status(status: dict, row: dict) -> dict:
 
 @app.get("/jobs/{job_id}")
 async def get_job(job_id: str):
-    row = app.state.registry.get(job_id)
+    registry = app.state.registry
+    row = registry.get(job_id)
     if not row:
         raise HTTPException(404, "job not found")
-    if row["status"] == models.REJECTED_STATE:
-        return _row_to_status(row)
+    if row["status"] in _TERMINAL_OR_REJECTED:
+        view = registry.job_view(job_id)
+        if view:
+            return _merge_status(view["details"], row)
+        if row["status"] == models.REJECTED_STATE:
+            return _row_to_status(row)
     status = await app.state.temporal.get_job_status(job_id)
-    return _merge_status(status, row) if status else _row_to_status(row)
+    if status:
+        return _merge_status(status, row)
+    # A worker may have disappeared while the live query was in flight.
+    row = registry.get(job_id)
+    view = registry.job_view(job_id)
+    if view:
+        return {**_merge_status(view["details"], row), "status_source": "snapshot"}
+    return _row_to_status(row)
 
 
 @app.get("/jobs/{job_id}/report", response_class=PlainTextResponse)
@@ -269,11 +281,18 @@ async def read_report(job_id: str):
     if not row:
         raise HTTPException(404, "job not found")
     content = app.state.registry.get_publication(job_id)
+    if content is None and row["status"] == models.JobState.WAITING_EVENT:
+        view = app.state.registry.job_view(job_id)
+        if view:
+            content = view["draft"]
     if content is None and row["status"] in {
         models.JobState.RUNNING,
         models.JobState.WAITING_EVENT,
     }:
-        content = await app.state.temporal.get_report(job_id)
+        try:
+            content = await app.state.temporal.get_report(job_id)
+        except Exception as exc:
+            raise HTTPException(503, "Draft temporarily unavailable") from exc
     if not content:
         raise HTTPException(409, "no draft or publication available")
     return content
@@ -327,7 +346,15 @@ async def _register_and_deliver(job_id: str, req: EventRequest):
             event.awaiting_approval = bool(status and status.get("awaiting_approval"))
     tenant = row["tenant_id"]
 
-    # Registration serializes conflicts before signaling the workflow.
+    # Resolve local rejections in the same commit as the event. An API crash
+    # must never turn a known invalid event into a pending signal.
+    local = None
+    if state in _TERMINAL_OR_REJECTED:
+        local = "ignored_terminal"
+    elif (
+        state == models.JobState.QUEUED and event.event_type != models.EventType.CANCEL
+    ):
+        local = "invalid_state_queued"
     status, delivery_id, prev_outcome, eff_awaiting = registry.register_event(
         event.event_id,
         job_id,
@@ -335,6 +362,7 @@ async def _register_and_deliver(job_id: str, req: EventRequest):
         req.payload,
         event.received_iso,
         event.awaiting_approval,
+        initial_outcome=local or "delivering",
     )
     event.awaiting_approval = eff_awaiting
     code = 200
@@ -342,12 +370,9 @@ async def _register_and_deliver(job_id: str, req: EventRequest):
         outcome, code = status, 409
     elif status == "redelivery" and prev_outcome != "delivering":
         outcome = "deduplicated"
-    elif state in _TERMINAL_OR_REJECTED:
-        outcome = "ignored_terminal"
-    elif (
-        state == models.JobState.QUEUED and event.event_type != models.EventType.CANCEL
-    ):
-        outcome, code = "invalid_state_queued", 409
+    elif local:
+        outcome = local
+        code = 409 if local == "invalid_state_queued" else 200
     else:
         try:
             outcome = await _deliver(tc, event)

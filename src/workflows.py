@@ -434,6 +434,7 @@ class ResearchJobWorkflow:
                 "",
                 _now().isoformat(),
                 workflow.info().run_id,
+                dataclasses.asdict(self.get_status()),
             )
         finally:
             # Even an exhausted projection retry must release scheduler capacity.
@@ -656,6 +657,9 @@ class ResearchJobWorkflow:
                 "",
                 "",
                 "",
+                workflow.info().run_id,
+                dataclasses.asdict(self.get_status()),
+                self.report,
             )
             # Release the scheduler slot while waiting (waiting != executing).
             await self._notify_parent("job_waiting", self.spec.job_id)

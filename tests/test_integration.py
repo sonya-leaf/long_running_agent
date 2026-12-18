@@ -597,28 +597,43 @@ def test_outbox_auto_delivery_before_signal(client):
 
 
 def test_outbox_auto_delivery_after_signal_before_save(client):
-    """After a post-signal crash, the relay re-signals idempotently and records the
-    confirmed outcome without a duplicate transition."""
-    j = client.create_job(
-        "u-ob2",
-        idempotency_key="itest-ob2-" + uuid.uuid4().hex[:6],
-        deadline_seconds=120,
-    )["body"]["job_id"]
-    _wait(client, j, {"WAITING_EVENT"})
-    aid = client.get_job(j)["body"]["pending_approval_id"]
-    eid = "ob2-" + uuid.uuid4().hex[:8]
-    # normal delivery (signal sent + confirmed)
-    r = client.approve(j, aid, event_id=eid)
-    assert r["status"] in (200, 202)
-    assert client.wait_for_terminal(j, timeout=60)["state"] == "SUCCEEDED"
-    # Simulate a crash between signaling and confirming the delivery.
+    """Leave a real pending row after the worker acknowledged a direct Signal."""
+    import asyncio
+
+    from src.config import SETTINGS
+    from src.models import ExternalEvent
+    from src.temporal_client import TemporalClient
+
+    jid = client.create_job("outbox", idempotency_key=uuid.uuid4().hex)["body"][
+        "job_id"
+    ]
+    approval = _wait(client, jid, {"WAITING_EVENT"})["pending_approval_id"]
+    event = ExternalEvent(uuid.uuid4().hex, jid, "test_event", {"kind": "probe"})
     reg = _registry()
-    rows = [x for x in reg.get_event_deliveries(j) if x["event_id"] == eid]
-    reg.update_delivery_outcome(rows[-1]["id"], "delivering")
-    # the relay re-confirms idempotently and drains the outbox; no duplicate transition
-    assert _wait_outbox_drained(reg), "outbox must be drained by the relay"
-    assert client.get_job(j)["body"]["state"] == "SUCCEEDED"
-    assert len([e for e in reg.get_events(j) if e["event_id"] == eid]) == 1
+
+    async def lose_ack():
+        cfg = SETTINGS.temporal
+        tc = await TemporalClient(
+            cfg.host, cfg.namespace, cfg.task_queue, cfg.scheduler_workflow_id
+        ).connect()
+        reg.register_event(event.event_id, jid, event.event_type, event.payload, "")
+        assert any(d["event_id"] == event.event_id for d in reg.pending_deliveries())
+        assert await tc.try_signal(jid, event)
+        # Simulate API death by omitting the acknowledgment write.
+
+    try:
+        asyncio.run(lose_ack())
+        assert _wait_outbox_drained(reg)
+        assert reg.get_events(jid)[0]["outcome"] == "logged"
+        waiting = _wait(client, jid, {"WAITING_EVENT"})
+        assert waiting["dup_events"] >= 1
+        assert waiting["pending_approval_id"] == approval
+        client.approve(jid, approval)
+        final = _wait(client, jid, {"SUCCEEDED"})
+        assert final["terminal_transitions"] == 1
+        assert len(final["approvals"]) == 1
+    finally:
+        reg.close()
 
 
 def test_premature_approval_outbox_relay_rejected(client):
@@ -1516,3 +1531,52 @@ def test_activity_exposes_attempts_without_event_payloads(client):
     assert latest["attempt_no"] == 2
     assert "payload" not in latest
     assert [row["attempt_no"] for row in client.activity(jid)["deliveries"]] == [2, 1]
+
+
+def test_waiting_view_is_replaced_by_final_projection(client):
+    jid = client.create_job("reader", idempotency_key=uuid.uuid4().hex)["body"][
+        "job_id"
+    ]
+    waiting = _wait(client, jid, {"WAITING_EVENT"})
+    registry = _registry()
+    try:
+        until = time.monotonic() + 10
+        while registry.job_view(jid) is None and time.monotonic() < until:
+            time.sleep(0.05)
+        snapshot = registry.job_view(jid)
+        assert snapshot["draft"] == client.read_report(jid)
+        assert (
+            snapshot["details"]["pending_approval_id"] == waiting["pending_approval_id"]
+        )
+        assert snapshot["details"]["literature_notes"] == waiting["literature_notes"]
+        client.approve(jid, waiting["pending_approval_id"])
+        _wait(client, jid, {"SUCCEEDED"})
+        until = time.monotonic() + 10
+        while not registry.get(jid)["completed_iso"] and time.monotonic() < until:
+            time.sleep(0.05)
+        final = registry.job_view(jid)
+        assert final["draft"] is None
+        assert final["details"]["published"]
+        assert client.read_report(jid) == snapshot["draft"]
+        recent = client.activity(jid, limit=2)
+        assert recent["has_earlier_steps"]
+        assert [step["step"] for step in recent["steps"]] == ["publish", "save_report"]
+        assert all(step["outcome"] == "completed" for step in recent["steps"])
+    finally:
+        registry.close()
+
+
+def test_event_payload_boolean_cannot_be_replayed_as_number(client):
+    jid = client.create_job("types", idempotency_key=uuid.uuid4().hex)["body"]["job_id"]
+    _wait(client, jid, {"WAITING_EVENT"})
+    key = uuid.uuid4().hex
+    try:
+        assert (
+            client.send_event(jid, key, "test_event", {"value": True})["status"] == 200
+        )
+        duplicate = client.send_event(jid, key, "test_event", {"value": 1})
+        assert duplicate["status"] == 409
+        assert duplicate["body"]["outcome"] == "conflict_envelope_mismatch"
+    finally:
+        client.cancel(jid)
+        _wait(client, jid, {"CANCELLED"})
