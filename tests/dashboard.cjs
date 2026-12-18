@@ -41,6 +41,7 @@ async function run() {
   };
   try {
     w.eval(await (await fetch(url + "/static/review.js")).text());
+    w.eval(await (await fetch(url + "/static/compose.js")).text());
     w.eval(await (await fetch(url + "/static/app.js")).text());
     await wait(() => get("mode").textContent === "Simulator", "connected");
     for (const [action, expected] of [["approve", "Published"], ["reject", "Draft rejected"], ["cancel", "Cancelled"]]) {
@@ -76,6 +77,7 @@ async function run() {
         assert.equal(get("caption").textContent, "Published report");
         get("activity").open = true;
         await wait(() => get("history").textContent.includes("approval"), "activity");
+        assert.ok(get("history").querySelectorAll(".attempts li").length >= 7);
         outage = true;
         await wait(() => !get("offline").hidden, "scheduler outage");
         assert.equal(get("report").textContent, draft);

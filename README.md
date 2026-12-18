@@ -31,10 +31,20 @@ to try **Reject draft** or **Cancel job**. The counters above the list show
 when approval releases a slot. The URL fragment keeps the job selected on reload.
 
 - Press **Ctrl+Enter** or **⌘+Enter** in the question field to submit.
+  The tab keeps an unfinished form and its request key in session storage.
+  Reload and resubmit unchanged after a lost response. An edit creates a
+  fresh key. **Clear form** or a successful submission clears the saved form.
+  With storage disabled the form only survives while the page is open.
+- **Next draft** opens another waiting job with the earliest deadline.
+  The countdown uses the browser clock. Temporal enforces the deadline.
+  Press **/** to search when focus is outside a form field.
 - Switch between **Markdown** and **Preview**. Open **Sources and evidence**
   to see why papers were included and whether the agent used PDF excerpts
   or abstracts. Follow arXiv citations to inspect the original papers.
-- Use **Job activity** for timestamps, recorded work and recent event attempts.
+- **Copy** copies the exact Markdown. If clipboard access is blocked, the
+  page selects the Markdown for manual copying.
+- Use **Job activity** for timestamps, time per attempt and event deliveries.
+  Bars compare each duration with the longest of the displayed attempts.
   Search by question, tenant or job ID. Combine search with the status filter.
 - **Reuse question** fills in the original question, tenant and class for a
   new submission. Review the default deadline before submitting.
@@ -66,6 +76,39 @@ make demo DECISION=reject
 make demo DECISION=cancel
 ```
 
+### Use the terminal client with a running API
+
+Keep `make dev` running in one terminal. The client in [src/cli.py](src/cli.py)
+uses loopback and reads `HARNESS_API_PORT`, defaulting to 8000. In another
+terminal, run the following commands at the project root.
+
+```sh
+job=$(.venv/bin/python -m src.cli submit "How is citation quality evaluated?" --key demo-1)
+.venv/bin/python -m src.cli status "$job" --wait 60
+.venv/bin/python -m src.cli report "$job"
+```
+
+Read the draft. To publish it, copy the approval ID from `status` into
+the command below. Substitute `reject` for `approve` to decline the draft.
+An event acknowledgment may precede completion. Check the final state.
+
+```sh
+.venv/bin/python -m src.cli approve "$job" "<approval-id>" --event-id decision-demo-1
+.venv/bin/python -m src.cli status "$job" --wait 60
+.venv/bin/python -m src.cli activity "$job"
+```
+
+- `submit` prints just the job ID for shell scripts. Repeating the same key
+  returns the original job. Choose fresh keys for a second review.
+- `status --wait` polls until human input is needed or the job closes.
+  The wait limit is local to the client and does not cancel the job.
+- `.venv/bin/python -m src.cli cancel "$job"` requests cancellation.
+- `.venv/bin/python -m src.cli --json list` lists jobs, newest first.
+  `--json` and `--port` go before the command. See `--help` for all options.
+- Redirect the output of `report` to save Markdown. Errors go to stderr
+  and return a nonzero exit code. For a lost response, reuse the printed
+  key or event ID with the original arguments.
+
 ## Architecture and guarantees
 
 Temporal handles long waits, durable timers, retry backoff and replay on
@@ -93,6 +136,7 @@ flowchart LR
 | HTTP registration | [JobRegistry](src/registry.py) uses a local SQLite database in WAL mode. One transaction stores the job, its idempotency key and a pending submission. After a crash the API checks admission on startup and every two seconds, resubmitting the original ID if needed. A Signal acknowledgment or worker projection clears the pending row. |
 | Delivery | [FastAPI](src/api_server.py) commits the envelope and a pending delivery together before signaling. A background relay retries pending deliveries after startup and on a 1–5 s backoff. Signal delivery is at least once. |
 | Side effects | [ReportStore](src/agent.py) replaces a job-specific file atomically. The publication receiver commits one row per job-derived publication ID and returns it on replay. The guarantee covers that single logical registration. |
+| Review access | SQLite stores a copy of the draft, correlation and evidence in the same transaction as the waiting state. If a live query fails, `status_source` is `snapshot` and the dashboard shows a read-only draft. Leaving the wait removes the temporary copy. Terminal projections preserve the final status and evidence. |
 | Observability | `structured.log` contains JSON lines for transitions, events and attempts. `correlated.log` records physical step starts before fault injection. Join on `job_id`, then inspect `step`, `attempt` and `event_id`. |
 
 ### Workflow
@@ -168,7 +212,7 @@ are the quickest references when extending the app.
 | `GET /jobs` | List the local status projections, with the original request. |
 | `GET /jobs/{job_id}` | Inspect live progress, deadline and `pending_approval_id`. The registry supplies a fallback during an outage. |
 | `GET /jobs/{job_id}/report` | Read the exact draft or published Markdown as plain text. HTTP 409 means unavailable. |
-| `GET /jobs/{job_id}/activity?limit=20` | Inspect work and the most recent event attempts, newest first. Accepts 1–100 entries and omits payloads. |
+| `GET /jobs/{job_id}/activity?limit=20` | Inspect the latest timed step attempts and event deliveries, each newest first. The limit applies independently to both lists (1–100). Event payloads are omitted. |
 | `POST /jobs/{job_id}/events` | Submit a correlated approval, cancellation or diagnostic event. |
 | `POST /jobs/{job_id}/cancel` | Convenience cancellation with a generated event ID. |
 | `GET /load` | Read scheduler counters, tenant usage, capacity and adapter names. |
@@ -204,6 +248,9 @@ Read the approval ID from a waiting job before sending this example.
 - Event IDs are globally unique. Reuse an ID only for the identical job,
   type and payload. The same envelope is deduplicated. A conflict returns
   409. On 503 the outbox may still deliver the event, so retry its original ID.
+- Invalid queued events and terminal events receive a final outcome in
+  the registration transaction. A crash before the HTTP response leaves
+  no outgoing signal for these envelopes.
 - An early approval is ineligible even if replayed during a later wait.
   A queued approval returns 409. Wrong correlations and late or terminal
   deliveries have explicit outcomes. Poll the job for the resulting state.
@@ -263,8 +310,9 @@ make test-browser
 The jsdom test covers a lost create response, a scheduler outage, three
 review decisions, search, safe Markdown rendering and publication fidelity.
 The browser test needs Google Chrome installed. Playwright starts a headless
-browser with a fresh profile, runs four reviews at widths from 320 to 1280 px
-and saves screenshots in `data/screenshots/`. Both commands honor
+browser with a fresh profile, runs four reviews at widths from 320 to 1280 px,
+drops a response before reloading the tab and checks deadline ordering with
+two more drafts on an idle simulator. It saves screenshots in `data/screenshots/`. Both commands honor
 `HARNESS_API_PORT`. Neither needs desktop automation.
 
 ## Live adapters

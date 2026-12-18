@@ -98,6 +98,34 @@ window.review = (() => {
     byId("papers").replaceChildren(...entries);
   }
 
+  function attempts(activity, formatTime) {
+    const fragment = document.createDocumentFragment();
+    const steps = activity.steps || [];
+    if (!steps.length) return fragment;
+    const caption = activity.has_earlier_steps ? "Latest step attempts" : "Step attempts";
+    const list = element("ol");
+    list.className = "attempts";
+    const longest = Math.max(0.001, ...steps.map(step => step.duration_s));
+    for (const step of [...steps].reverse()) {
+      const item = element("li");
+      item.dataset.outcome = step.outcome;
+      const label = step.step.replaceAll("_", " ");
+      const name = element("strong", label[0].toUpperCase() + label.slice(1));
+      const seconds = step.duration_s;
+      const duration = seconds >= 1 ? seconds.toFixed(2) + " s"
+        : seconds < 0.001 ? "< 1 ms" : Math.round(seconds * 1000) + " ms";
+      const result = step.outcome === "completed" ? "" : " · " + step.outcome;
+      const meta = formatTime(step.finished_iso) + " · attempt " + step.attempt + result;
+      const meter = element("span");
+      meter.className = "meter";
+      meter.style.width = Math.max(1, 100 * seconds / longest) + "%";
+      item.append(name, element("span", duration), element("small", meta), meter);
+      list.append(item);
+    }
+    fragment.append(element("h4", caption), list);
+    return fragment;
+  }
+
   function history(job, activity, formatTime) {
     const ledger = element("dl");
     for (const [label, value] of [
@@ -110,6 +138,7 @@ window.review = (() => {
       if (value) ledger.append(element("dt", label), element("dd", value));
     }
     const list = element("ol");
+    list.className = "deliveries";
     for (const event of activity.deliveries) {
       const item = element("li");
       item.append(
@@ -122,7 +151,7 @@ window.review = (() => {
     const label = activity.deliveries.length
       ? (activity.has_earlier ? "20 latest event deliveries" : "Event deliveries")
       : "No external events yet.";
-    byId("history").replaceChildren(ledger, element("small", label), list);
+    byId("history").replaceChildren(ledger, attempts(activity, formatTime), element("h4", label), list);
   }
 
   byId("source").onclick = () => markdown(byId("report").hidden);

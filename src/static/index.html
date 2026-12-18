@@ -8,6 +8,7 @@
   <link rel="icon" type="image/svg+xml" href="/static/mark.svg">
   <link rel="stylesheet" href="/static/style.css">
   <script defer src="/static/review.js"></script>
+  <script defer src="/static/compose.js"></script>
   <script defer src="/static/app.js"></script>
 </head>
 <body>
@@ -24,7 +25,10 @@
   <main class="wrap">
     <div class="bar heading">
       <div><p class="eyebrow">Research workspace</p><h1>Literature reviews</h1></div>
-      <button id="new" class="primary" hidden>＋ New review</button>
+      <div class="bar navigation">
+        <button id="next" hidden>Next draft →</button>
+        <button id="new" class="primary" hidden>＋ New review</button>
+      </div>
     </div>
     <div class="stats" aria-label="Scheduler status">
       <div><span>Running</span><strong id="running">—</strong></div>
@@ -35,7 +39,7 @@
     </div>
     <p id="offline" role="alert" hidden></p>
     <div class="workspace">
-      <aside class="card">
+      <aside class="card" id="jobs">
         <div class="bar">
           <h2>Jobs <span id="matches"></span></h2>
           <select id="filter" aria-label="Filter jobs">
@@ -57,6 +61,10 @@
             <button type="button" class="quiet" id="back" hidden>Back to job</button>
           </div>
           <p class="muted" id="note">Review the draft before it is saved and published.</p>
+          <div class="bar" id="saved" hidden>
+            <small id="savedLabel">Saved in this tab</small>
+            <button type="button" class="link" id="discard">Clear form</button>
+          </div>
           <label for="topic">Research question</label>
           <textarea id="topic" name="request" maxlength="4000" rows="3" required placeholder="How do researchers evaluate retrieval-augmented generation?"></textarea>
           <div class="bar suggestions">
@@ -74,11 +82,16 @@
           </div>
         </form>
         <article id="detail" hidden>
-          <div class="bar"><span id="state" class="badge"></span><a id="json" target="_blank" rel="noopener">Job JSON ↗</a></div>
+          <div class="bar status">
+            <span id="state" class="badge"></span>
+            <span id="remaining" hidden></span>
+            <a id="json" target="_blank" rel="noopener">Job JSON ↗</a>
+          </div>
           <h2 id="title"></h2>
           <p id="metadata" class="muted"></p>
           <ol id="progress"><li>Plan</li><li>Search</li><li>Review</li><li>Draft</li><li>Approval</li><li>Publish</li></ol>
           <p id="summary" aria-live="polite"></p>
+          <p id="snapshot" hidden>Showing the last saved draft. Decisions will be available when the worker reconnects.</p>
           <div class="actions">
             <button data-action="approve" class="primary" hidden>Approve &amp; publish</button>
             <button data-action="reject" hidden>Reject draft</button>
@@ -89,8 +102,10 @@
             <div class="bar toolbar">
               <h3 id="caption">Draft</h3>
               <button type="button" id="source" aria-pressed="false">Markdown</button>
+              <button type="button" id="copy">Copy</button>
               <a id="download" download>Download .md ↓</a>
             </div>
+            <p id="copyStatus" role="status" hidden></p>
             <div id="preview" tabindex="0" role="region" aria-label="Review preview"></div>
             <pre id="report" hidden tabindex="0"></pre>
           </div>

@@ -26,7 +26,7 @@ let selected = location.hash.slice(1);
 let displayed = null;
 let listKey = "";
 let revision = 0;
-let retryKey = crypto.randomUUID();
+
 const pendingEvents = new Map();
 let previousJob = selected;
 let busy = false;
@@ -58,7 +58,26 @@ function badge(node, state, error) {
     ? "Draft rejected" : stateLabels[state] || state;
 }
 
+function pendingReview() {
+  const waiting = rows.filter(row => row.status === "WAITING_EVENT" && row.job_id !== selected);
+  return waiting.sort((a, b) => Date.parse(a.deadline_iso) - Date.parse(b.deadline_iso))[0];
+}
+
+function showRemaining(job) {
+  const node = $("remaining");
+  const seconds = Math.ceil((Date.parse(job?.deadline_iso) - Date.now()) / 1000);
+  node.hidden = !job || !active(job.state) || !Number.isFinite(seconds);
+  if (node.hidden) return;
+  const minutes = Math.floor(seconds / 60);
+  const duration = minutes >= 60
+    ? Math.floor(minutes / 60) + "h " + minutes % 60 + "m"
+    : minutes + ":" + String(seconds % 60).padStart(2, "0");
+  node.textContent = seconds > 0 ? duration + " left" : "Deadline reached";
+  node.classList.toggle("urgent", seconds < 60);
+}
+
 function showJobs() {
+  $("next").hidden = !pendingReview();
   const filter = $("filter").value;
   const query = $("search").value.trim().toLowerCase();
   const visible = rows.filter(row => {
@@ -109,6 +128,7 @@ function select(id) {
   $("activity").open = $("sources").open = false;
   $("history").textContent = "";
   review.markdown(false);
+  message("copyStatus");
   history.replaceState(null, "", id ? "#" + id : "/");
   $("new").hidden = !id;
   $("create").hidden = Boolean(id);
@@ -118,13 +138,16 @@ function select(id) {
   message("error");
   showJobs();
   refresh();
-  if (!id) { updateForm(); $("topic").focus(); }
+  if (!id) $("topic").focus();
   if (id && matchMedia("(max-width:740px)").matches) document.querySelector(".sheet").scrollIntoView();
 }
 
 function showStatus(job, row, report) {
   const previous = displayed;
   displayed = job;
+  showRemaining(job);
+  const snapshot = job.status_source === "snapshot" && active(job.state);
+  $("snapshot").hidden = !snapshot;
   $("detail").hidden = false;
   $("create").hidden = true;
   $("new").hidden = false;
@@ -162,9 +185,9 @@ function showStatus(job, row, report) {
   $("download").href = "/jobs/" + job.job_id + "/report";
   $("download").download = job.job_id + ".md";
   for (const el of document.querySelectorAll("[data-action]")) {
-    el.hidden = el.dataset.action === "cancel"
+    el.hidden = snapshot || (el.dataset.action === "cancel"
       ? !active(job.state) || job.cancel_requested || job.phase === "publish"
-      : !job.awaiting_approval || !report || job.cancel_requested;
+      : !job.awaiting_approval || !report || job.cancel_requested);
     if (!active(job.state)) pendingEvents.delete(job.job_id + ":" + el.dataset.action);
   }
 }
@@ -266,27 +289,13 @@ async function perform(fn) {
   }
 }
 
-function updateForm() {
-  retryKey = crypto.randomUUID();
-  $("count").textContent = $("topic").value.length.toLocaleString("en-US") + " / 4,000";
-}
-
-$("create").oninput = updateForm;
-$("topic").onkeydown = event => {
-  if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
-    event.preventDefault();
-    $("create").requestSubmit();
-  }
-};
 $("create").onsubmit = event => {
   event.preventDefault();
   perform(async () => {
-    const data = Object.fromEntries(new FormData($("create")));
-    data.deadline_seconds = Number(data.deadline_seconds);
-    data.idempotency_key = retryKey;
+    const data = compose.data();
     if (!data.request.trim()) throw new Error("Enter a research question.");
     const job = await request("/jobs", data);
-    retryKey = crypto.randomUUID();
+    if (compose.data().idempotency_key === data.idempotency_key) compose.reset();
     $("filter").value = "all";
     $("search").value = "";
     return job.job_id;
@@ -310,23 +319,41 @@ document.querySelectorAll("[data-action]").forEach(el => {
     }
   });
 });
-$("new").onclick = () => { $("create").reset(); select(""); };
+$("new").onclick = () => select("");
+$("next").onclick = () => {
+  const next = pendingReview();
+  if (!next) return;
+  $("filter").value = "waiting";
+  $("search").value = "";
+  select(next.job_id);
+};
 $("back").onclick = () => select(rows.find(row => row.job_id === previousJob)?.job_id || rows[0].job_id);
 $("filter").onchange = showJobs;
 $("search").oninput = showJobs;
 $("activity").ontoggle = showHistory;
 $("reuse").onclick = () => {
   const row = rows.find(row => row.job_id === selected);
-  const form = $("create");
-  form.reset();
-  $("topic").value = title(row);
-  form.elements.tenant_id.value = row.tenant_id;
-  form.elements.job_class.value = row.job_class;
-  select("");
+  if (compose.reuse({request: title(row), tenant_id: row.tenant_id, job_class: row.job_class})) {
+    select("");
+  }
 };
-$("example").onclick = () => {
-  $("topic").value = $("topic").placeholder;
-  $("topic").dispatchEvent(new Event("input", {bubbles: true}));
-  $("topic").focus();
+$("copy").onclick = async () => {
+  const id = selected;
+  try {
+    await navigator.clipboard.writeText($("report").textContent);
+    if (id === selected) message("copyStatus", "Markdown copied.");
+  } catch {
+    if (id !== selected) return;
+    review.markdown(true);
+    window.getSelection().selectAllChildren($("report"));
+    message("copyStatus", "Text selected. Press Ctrl+C or ⌘+C to copy.");
+  }
 };
+document.addEventListener("keydown", event => {
+  if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey || !rows.length) return;
+  if (event.target.matches("input, textarea, select")) return;
+  event.preventDefault();
+  $("search").focus();
+});
+setInterval(() => showRemaining(displayed), 1000);
 refresh();

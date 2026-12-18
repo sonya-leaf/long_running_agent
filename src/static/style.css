@@ -117,7 +117,28 @@ summary:hover { color: var(--pine) }
 #history dd { margin: 0 }
 #history dt, #history code { color: var(--muted) }
 #history ol { list-style: none; margin: 0; padding: 0 }
-#history li { display: grid; gap: 3px; margin-top: 12px; border-left: 3px solid #8eb6a1; padding-left: 12px }
+#history .deliveries li { display: grid; gap: 3px; margin-top: 12px; border-left: 3px solid #8eb6a1; padding-left: 12px }
+#history h4 { margin: 20px 0 8px; font-size: 15px }
+#history .attempts { background: #f7faf6; padding: 3px 16px; border-radius: 10px }
+.attempts li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 6px; padding: 11px 0; align-items: center }
+.attempts li + li { border-top: 1px solid var(--edge) }
+.attempts small, .meter { grid-column: 1 / -1 }
+.attempts span { font-variant-numeric: tabular-nums }
+.meter { display: block; border-radius: 2px; height: 3px; margin-top: 5px; background: #6a9c83 }
+.attempts [data-outcome="failed"] .meter { background: var(--rust) }
+.attempts [data-outcome="failed"] small { color: var(--rust) }
+.navigation { gap: 9px; flex-wrap: wrap }
+.navigation:has(> :not([hidden])) { justify-content: flex-start }
+.navigation:not(:has(> :not([hidden]))) { display: none }
+.status { flex-wrap: wrap; gap: 8px }
+#json { margin-left: auto }
+#remaining { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums }
+#remaining.urgent { color: var(--rust); font-weight: 600 }
+#saved { margin-top: 12px; padding: 6px 10px; background: var(--wash); border-radius: 8px }
+#saved button { margin: 0 }
+#saved small { font-size: 12px }
+#copyStatus { font-size: 13px; color: var(--pine); margin-bottom: 8px }
+#snapshot { margin-top: 12px; padding: 10px 12px; background: #fff3d4; color: #72490f; border-radius: 8px }
 [role=alert] { margin-top: 16px; color: var(--rust); background: #fff0ec; padding: 12px; border-radius: 8px }
 footer { margin: 25px 0 40px; font-size: 12px; text-align: center }
 footer span { margin: 0 6px }
@@ -163,6 +184,10 @@ footer span { margin: 0 6px }
   .danger { margin-left: 0 }
 }
 @media (max-width: 400px) {
+  .toolbar { gap: 8px }
+  .toolbar button { padding: 6px 7px }
+  .navigation button { font-size: 13px; padding-inline: 10px }
+  #remaining, #json { font-size: 11px }
   .wrap { width: 94% }
   .mode { padding: 4px 7px }
   .brand { gap: 6px }

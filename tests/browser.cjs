@@ -26,6 +26,10 @@ async function check(browser, width, height) {
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   try {
+    // Validate copy without touching the host clipboard.
+    await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", {
+      value: {writeText: async text => { window.copiedText = text; }}
+    }));
     await page.goto(url);
     await page.getByText("Simulator", {exact: true}).waitFor();
     await screenshot(page, "form-" + width);
@@ -41,11 +45,37 @@ async function check(browser, width, height) {
     }[width];
     await page.fill("#topic", topic);
     await page.fill("[name=tenant_id]", tenant);
+    await page.locator("#saved").waitFor();
+    const receipts = [];
+    if (width === 390) {
+      await page.route("**/jobs", async route => {
+        if (route.request().method() !== "POST") return route.continue();
+        const reply = await route.fetch();
+        const row = await reply.json();
+        receipts.push([reply.status(), row.job_id]);
+        if (receipts.length === 1) return route.abort();
+        return route.fulfill({response: reply});
+      });
+      await page.press("#topic", "Control+Enter");
+      await page.locator("#error").waitFor();
+      await page.reload();
+      await page.locator("#saved").waitFor();
+      assert.equal(await page.inputValue("#topic"), topic);
+      assert.equal(await page.inputValue("[name=tenant_id]"), tenant);
+    }
     await page.press("#topic", "Control+Enter");
     await page.locator('[data-action="approve"]').waitFor();
     await page.locator("#preview").getByText(/Related work/).first().waitFor();
+    if (width === 390) {
+      assert.deepEqual(receipts.map(([code]) => code), [202, 200]);
+      assert.equal(receipts[0][1], receipts[1][1]);
+    }
+    assert.match(await page.textContent("#remaining"), /left/);
     await screenshot(page, "draft-" + width);
     const draft = await page.textContent("#report");
+    await page.click("#copy");
+    await page.locator("#copyStatus").waitFor();
+    assert.equal(await page.evaluate(() => window.copiedText), draft);
     await page.click("#source");
     assert.ok(await page.isVisible("#report"));
     await page.click("#source");
@@ -60,8 +90,11 @@ async function check(browser, width, height) {
       assert.equal(await response.text(), draft);
     }
     await page.click("#activity summary");
-    await page.locator("#history li").first().waitFor();
+    await page.locator("#history .deliveries li").first().waitFor();
+    assert.ok(await page.locator("#history .attempts li").count() >= 5);
     await screenshot(page, "activity-" + width);
+    await page.keyboard.press("/");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "search");
     await page.fill("#search", new URL(page.url()).hash.slice(1));
     assert.equal(await page.locator(".job").count(), 1);
     await page.click("#reuse");
@@ -69,9 +102,47 @@ async function check(browser, width, height) {
     assert.equal(await page.inputValue("[name=tenant_id]"), tenant);
     await page.click("#back");
     await page.locator("#detail").waitFor();
+    await page.click("#new");
+    assert.equal(await page.inputValue("#topic"), topic);
+    await page.click("#discard");
+    assert.equal(await page.inputValue("#topic"), "");
     assert.deepEqual(errors, []);
     console.log(width + " × " + height, outcome);
   } finally {
+    await page.close();
+  }
+}
+
+async function checkReviewQueue(browser) {
+  const page = await browser.newPage({viewport: {width: 1280, height: 900}});
+  const jobs = [];
+  try {
+    // Keep an existing user's review queue intact. Only operate on IDs
+    // created by this check on an otherwise idle simulator.
+    const load = await (await page.request.get(url + "/load")).json();
+    if (load.active_total) return;
+    for (const [seconds, request] of [
+      [240, "How do researchers measure novelty in search results?"],
+      [120, "Which metrics capture diversity in recommendations?"],
+    ]) {
+      const reply = await page.request.post(url + "/jobs", {
+        data: {request, tenant_id: "carol", deadline_seconds: seconds}
+      });
+      assert.equal(reply.status(), 202);
+      jobs.push((await reply.json()).job_id);
+    }
+    await page.goto(url);
+    await page.locator("#waiting").filter({hasText: /^2$/}).waitFor();
+    await page.click("#next");
+    await page.locator("#preview").waitFor();
+    assert.equal(new URL(page.url()).hash, "#" + jobs[1]);
+    await screenshot(page, "queue");
+    await page.click("#next");
+    await page.locator("#preview").waitFor();
+    assert.equal(new URL(page.url()).hash, "#" + jobs[0]);
+    console.log("Review queue ordered by deadline");
+  } finally {
+    for (const id of jobs) await page.request.post(url + "/jobs/" + id + "/cancel");
     await page.close();
   }
 }
@@ -84,6 +155,7 @@ async function run() {
   const browser = await chromium.launch({channel: "chrome", headless: true, chromiumSandbox: true});
   try {
     for (const [width, height] of sizes) await check(browser, width, height);
+    await checkReviewQueue(browser);
   } finally {
     await browser.close();
   }
