@@ -7,8 +7,6 @@ approved report under a unique ID.
 
 [Evaluation and charts](report/REPORT.md) · [Raw measurements](report/measurements/literature_summary/) · [Published example](report/measurements/literature_summary/example_summary.md) · [Assignment](task-long-running-agents-en.md)
 
-![Fieldnotes showing the draft and approval controls](docs/workspace.png)
-
 ## Run locally
 
 Use macOS or Linux with Make, Python 3.13 (tested with 3.13.5) and
