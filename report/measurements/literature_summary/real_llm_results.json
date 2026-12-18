@@ -1,18 +1,18 @@
 {
   "scenario": "literature_summary",
   "request": "How do researchers evaluate retrieval-augmented generation?",
-  "created_iso": "2026-12-18T07:14:06.342006+00:00",
+  "created_iso": "2026-12-18T07:34:22.661725+00:00",
   "provider": "deepseek",
   "model": "deepseek-chat",
   "state": "SUCCEEDED",
-  "publication": "job-772bfad4be90472a9d9de9682b931942",
+  "publication": "job-44c8d4eae5aa42b2a0b39071fa026583",
   "publications": 1,
   "search": {
     "provider": "arxiv",
     "review_rounds": 0,
     "papers_reviewed": 3,
     "verdict": "ready",
-    "reason": "The supplied abstracts cover complementary RAG evaluation approaches, including retrieval metrics, accuracy/benchmark comparisons, human and LLM-judge annotation protocols, and task-specific evaluation, sufficient to answer the request at a high level. Coverage is limited to the supplied abstracts and partial paper text, so the summaries are based on abstract-level evidence where full evaluation details are unavailable.",
+    "reason": "The three supplied abstracts and available paper texts directly address how RAG systems are evaluated: one presents a realistic multi-table QA benchmark and comparative evaluation across retrieval, RAG, and representation-learning methods; one proposes a hybrid human-annotation/LLM-judge protocol with statistical guarantees for industrial RAG; and one evaluates a domain-specific QA-RAG system against conventional RAG and LLM baselines using quantitative accuracy and retrieval metrics. No further retrieval is needed to answer the broad question at the level supported by these papers.",
     "assessments": [
       {
         "authors": "Jiaru Zou, Dongqi Fu, Sirui Chen, Xinrui He, Zihao Li, Yada Zhu, Jiawei Han, Jingrui He",
@@ -43,27 +43,27 @@
       {
         "id": "2504.01346v4",
         "relevant": true,
-        "summary": "Abstract-only evidence: The paper evaluates RAG over table corpora using a large MultiTableQA benchmark with 57,193 tables and 23,758 questions across three task types. It compares table retrieval methods, RAG methods, and table-to-graph representation learning methods, reporting accuracy, recall, and running time, and also evaluates improvements in different LLM backbones under T-RAG. Its evaluation is domain-specific to cross-table retrieval and question answering."
+        "summary": "Abstract-only evidence for the overall described contribution, plus partial paper text. The paper introduces MultiTableQA, a real-world multi-table QA benchmark with three task types (TFV, single-hop TQA, multi-hop TQA), 57,193 tables, and 23,758 questions. Evaluation is described as a holistic comparison across table retrieval methods, RAG methods, and table-to-graph representation-learning methods, reporting accuracy, recall, and running time; T-RAG is reported to lead on these measures. The paper also evaluates inference-ability gains for different LLMs, including Qwen-2.5, Claude-3.5, and GPT-4o, under T-RAG. Limitation: the supplied text cuts off before the full experimental tables and metric definitions, so detailed numeric results and exact evaluation procedures are not available here."
       },
       {
         "id": "2507.21753v1",
         "relevant": true,
-        "summary": "Abstract-only evidence: The paper evaluates an industrial RAG system for investment due diligence. It proposes a hybrid protocol combining human annotations and LLM-Judge annotations to identify failures such as hallucinations, off-topic answers, failed citations, and abstentions, and uses a Prediction Powered Inference-inspired method to obtain performance measurements with statistical guarantees. The abstract reports the protocol and dataset but does not provide detailed numerical results."
+        "summary": "Abstract-only evidence for the high-level protocol, plus partial paper text. The study evaluates a production RAG system for investment-fund due diligence using a hybrid protocol combining human annotations and LLM-Judge annotations, inspired by Prediction-Powered Inference (PPI), to quantify failures such as hallucinations, off-topic responses, failed citations, and abstentions with statistical guarantees. The available text describes sentence-level and response-level evaluation, use of repeated generations (20 per question) to account for non-zero-temperature stochasticity, stratified sampling for human annotation, and programmatic metrics (language correctness, response/citation rates) alongside reasoning-based relevance and veracity labels. A dataset of questions, answers, sources, and annotations is provided. Limitation: the supplied text is truncated before the full PPI results and statistical procedure, so exact performance figures and protocol details are not available."
       },
       {
         "id": "2402.01717v1",
         "relevant": true,
-        "summary": "Abstract-only evidence: The paper evaluates a domain-specific QA-RAG system for pharmaceutical regulatory compliance and reports that it outperformed baselines, including conventional RAG methods, in accuracy. The abstract does not specify the full evaluation metrics, dataset construction, or baseline details beyond comparative accuracy."
+        "summary": "Abstract-only evidence for the headline comparison, plus partial paper text. QA-RAG is evaluated through comparative experiments against conventional RAG and other baselines in the pharmaceutical regulatory-compliance domain, with accuracy reported as the main outcome. The visible text also describes auxiliary evaluations: BertScore (precision, recall, F1) used to compare fine-tuned and standard LLMs for generating hypothetical answers, and retrieval-component choices (e.g., BGE reranker versus an LLM scoring agent). Limitation: the supplied text ends at the start of the evaluation-metric section, so the full QA benchmark setup, baseline list, and reported accuracy results are not available."
       }
     ],
     "search_budget_exhausted": false
   },
   "llm": {
     "calls": 3,
-    "prompt_tokens": 33418,
-    "completion_tokens": 1219,
-    "total_tokens": 34637,
-    "latency_seconds": 10.646,
+    "prompt_tokens": 33696,
+    "completion_tokens": 1908,
+    "total_tokens": 35604,
+    "latency_seconds": 11.344,
     "per_call": [
       {
         "provider": "deepseek",
@@ -72,7 +72,7 @@
         "authenticated": true,
         "prompt_tokens": 78,
         "completion_tokens": 11,
-        "latency": 1.598
+        "latency": 1.086
       },
       {
         "provider": "deepseek",
@@ -80,17 +80,17 @@
         "model": "deepseek-chat",
         "authenticated": true,
         "prompt_tokens": 16442,
-        "completion_tokens": 416,
-        "latency": 3.347
+        "completion_tokens": 694,
+        "latency": 5.124
       },
       {
         "provider": "deepseek",
         "base_url": "https://api.deepseek.com",
         "model": "deepseek-chat",
         "authenticated": true,
-        "prompt_tokens": 16898,
-        "completion_tokens": 792,
-        "latency": 5.701
+        "prompt_tokens": 17176,
+        "completion_tokens": 1203,
+        "latency": 5.134
       }
     ]
   },
@@ -99,12 +99,11 @@
     "real_output_confirmed": true,
     "mock_difference": true,
     "mock_signature": "# Related work (simulated)",
-    "approved_sha256": "dbc2742e724faeebedd88ddc41264976881240cc6edeb63a43e855c6824357be"
+    "approved_sha256": "6b041e6f09b474bb92853ff64a6127e2c361bca4337ed259c820ff731739af2f"
   },
-  "elapsed_seconds": 21.651,
-  "approval_to_terminal_seconds": 0.713,
-  "report_preview": "### Scope and search limitations\n\nThe three supplied papers address RAG evaluation in different domains: cross-table question answering, industrial investment due diligence, and pharmaceutical regulatory compliance. The evidence is limited to abstracts plus partial full texts; evaluation details tha",
+  "elapsed_seconds": 18.988,
+  "approval_to_terminal_seconds": 0.524,
+  "report_path": "example_summary.md",
   "cost": null,
-  "cost_reason": "The response includes token counts without a billed amount.",
-  "report_path": "example_summary.md"
+  "cost_reason": "The response includes token counts without a billed amount."
 }

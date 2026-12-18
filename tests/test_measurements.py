@@ -8,6 +8,7 @@ from experiments.validate_results import (
     read_csv,
     validate_events,
     validate_failures,
+    validate_real_model,
     validate_snapshots,
 )
 
@@ -31,6 +32,21 @@ def test_terminal_mutation_is_detected():
     data["event_metrics"]["terminal_mutations"] = 1
     with pytest.raises(ValueError, match="terminal_mutations"):
         validate_events(data)
+
+
+def test_reference_must_match_the_approved_draft():
+    data = report.load_results("real_llm")
+    text = (report.MEASUREMENTS / data["report_path"]).read_text()
+    with pytest.raises(ValueError, match="differs from approved draft"):
+        validate_real_model(data, text + "Edited after approval")
+
+
+def test_reference_cannot_be_published_twice():
+    data = report.load_results("real_llm")
+    text = (report.MEASUREMENTS / data["report_path"]).read_text()
+    data["publications"] = 2
+    with pytest.raises(ValueError, match="Duplicate live publication"):
+        validate_real_model(data, text)
 
 
 def test_authentication_is_checked_per_call(tmp_path):
@@ -78,12 +94,13 @@ def test_recovery_reader_observes_physical_attempts(tmp_path, monkeypatch):
     from experiments import run_failures
     from src import metrics
 
-    monkeypatch.setattr(run_failures, "DATA", tmp_path)
     monkeypatch.setattr(metrics, "LOG_FILE", tmp_path / "correlated.log")
     metrics.correlate("j", "search", 1, "", "start")
     metrics.correlate("other", "search", 1, "", "start")
     metrics.correlate("j", "search", 2, "", "start")
-    assert run_failures._step_attempts("j") == {"search": [1, 2]}
+    log = run_failures.ActivityLog(metrics.LOG_FILE)
+    assert log.attempts("j") == {"search": [1, 2]}
+    assert log.wait_for_step("j", 0) == "search"
 
 
 @pytest.mark.parametrize(

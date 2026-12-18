@@ -89,7 +89,6 @@
       "approve_at": 0.0,
       "cancel_at": 0.0,
       "deadline_at": 1.998,
-      "deadline_elapsed_at": 1.998,
       "terminal_transition_at": 6.73
     }
   },
@@ -116,7 +115,7 @@
       "terminal_transition_at": 0.33
     }
   },
-  "event_to_terminal_latency": {
+  "approval_to_resume_latency": {
     "metric": "event_to_transition",
     "n": 31,
     "p50": 0.146,

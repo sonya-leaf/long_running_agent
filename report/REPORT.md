@@ -27,7 +27,7 @@ whether to refine the search, builds an outline and drafts a review. Approval
 precedes saving and publication. A normal one-pass job has seven logical
 Activities excluding status projection. Each experiment drives the real API,
 Temporal, registry and publication receiver. Simulations substitute deterministic
-tools and model responses. The live results have a separate section.
+tools and model responses. The live review has a separate section.
 
 ## Measurements
 
@@ -155,15 +155,15 @@ With the admission limit set to 4, the API returned **HTTP 429 for 32 of 40** re
 
 ### Live arXiv and DeepSeek
 
-1. [How do researchers evaluate retrieval-augmented generation?](measurements/literature_summary/example_summary.md) — [per-call data](measurements/literature_summary/real_llm_results.json) · `deepseek-chat`
-2. [Which approaches address cold start in recommender systems?](measurements/literature_summary/example_summary_recommendation.md) — [per-call data](measurements/literature_summary/real_llm_recommendation_results.json) · `deepseek-chat`
+[How do researchers evaluate retrieval-augmented generation?](measurements/literature_summary/example_summary.md) · [Per-call data](measurements/literature_summary/real_llm_results.json)
 
-| Run | State | Publications | Papers | PDFs | Relevant | Calls | Input tokens | Output tokens | Model s | Total s |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | SUCCEEDED | 1 | 3 | 3 | 3 | 3 | 33,418 | 1,219 | 10.65 | 21.65 |
-| 2 | SUCCEEDED | 1 | 3 | 3 | 3 | 3 | 33,777 | 1,746 | 14.32 | 22.33 |
+2026-12-18 07:34:22 UTC · `deepseek-chat` · **SUCCEEDED** · 1 publication
 
-The two publications used **70,160 tokens** across 6 authenticated responses. PDFs count papers with extracted text. The model also sees the abstracts. Model time sums response latencies. Total time includes retrieval, workflow coordination, automated approval and observation of the terminal state.
+| Papers | PDFs | Relevant | Calls | Input tokens | Output tokens | Total tokens | Model s | Total s |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 3 | 3 | 3 | 3 | 33,696 | 1,908 | 35,604 | 11.34 | 18.99 |
+
+PDFs count papers with extracted text. The model also sees the abstracts. Model time sums response latencies. Total time includes retrieval, workflow coordination, approval and the final status check.
 
 <!-- AUTO-TABLES:END -->
 
@@ -291,24 +291,16 @@ Treat the comparison as an observation of this workload.
 
 ### Live-model boundaries
 
-An [earlier diagnostic run](measurements/literature_summary/live_search_diagnostic.json)
-spent 98 tokens on planning, then failed on an arXiv timeout and a subsequent
-HTTP 429. It published nothing. The original search discarded successful
-results if a later query failed. The revised planner asks for a single focused
-initial query. The tool spaces requests, waits longer after throttling and
-preserves partial evidence with an explicit warning when a later query has
-a transient failure. The two successful runs above were recorded after the
-fix. The diagnostic tokens are excluded from their totals.
-
 The live runner uses public arXiv material and an authenticated DeepSeek
 endpoint. It limits each search to three records and allows one follow-up.
-A PDF can fall back to its abstract. A reviewer's relevance judgment and
-the model's claims still require human scrutiny. The experiment automates
-approval to exercise the publication path. It checks the approved text,
-saved file and downloaded publication for equality and records the SHA-256
-digest. Token counts are provider-reported per successful response. A
-billed amount was unavailable. Failed connections and requests without
-a usable response cannot be priced from these records.
+A failed PDF download falls back to the abstract. If a later query fails
+transiently, the review can use earlier results with a coverage warning.
+Relevance judgments and the model's claims still require human scrutiny.
+The runner approves the draft automatically to test publication. It checks
+that the draft, saved file and downloaded publication match and records
+the SHA-256 digest. The provider reports token counts for each successful
+response. A billed amount was unavailable. These records cannot establish
+the cost of failed connections or requests without a usable response.
 
 ## Six design answers
 

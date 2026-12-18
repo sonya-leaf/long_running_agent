@@ -322,19 +322,22 @@ variables take precedence. Leave credentials out of Git. A live run sends
 queries to arXiv and evidence to the configured model endpoint and can
 incur charges.
 
-For a single authenticated demonstration, run `make server`, set
-`LLM_API_KEY` and run `make exp-real-llm` in another terminal. It uses
-DeepSeek and arXiv on a separate API port (8001), approves the draft
-automatically and replaces the example on success. Set `LITERATURE_REQUEST`
-to change the question. Run `make exp-real-pair` for both preset questions
-on RAG evaluation and cold-start recommendation. This target replaces both
-live records and Markdown files. Each job uses up to two searches with
-three papers per search and two attempts per step. Then run
-`make report-gen exp-validate`.
+For one reference review, start `make server`, provide `LLM_API_KEY` and
+run `make exp-real-llm` in another terminal. It starts an isolated API on
+port 8001 and asks how researchers evaluate retrieval-augmented generation.
+Set `LITERATURE_REQUEST` to change the question. The job allows two searches
+with up to three papers each and two attempts per step.
+
+The runner approves the draft automatically, checks that the saved file and
+published copy match it, and verifies a single registration. A successful
+run replaces the [example](report/measurements/literature_summary/example_summary.md)
+and [measurements](report/measurements/literature_summary/real_llm_results.json),
+then regenerates and validates the report. The console prints the path to
+the private run logs. Use `make exp-validate` to repeat the checks offline.
 
 If a trusted organization-specific CA lacks an Authority Key Identifier,
 Python 3.13 may reject the certificate profile. Prefer updating the CA.
-For compatible legacy chains, `HARNESS_LEGACY_CA=1 make exp-real-pair`
+For compatible legacy chains, `HARNESS_LEGACY_CA=1 make exp-real-llm`
 uses the earlier certificate profile rules for outbound requests. The
 configured trust store and hostname checks remain in use. The setting is
 off by default.

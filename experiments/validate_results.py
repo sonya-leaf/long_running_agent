@@ -218,7 +218,7 @@ def validate_events(data: dict) -> None:
     for key in (
         "approval_receipt_latency",
         "cancel_receipt_latency",
-        "event_to_terminal_latency",
+        "approval_to_resume_latency",
         "cancel_to_stop_latency",
         "cancel_to_terminal_latency",
     ):
@@ -489,17 +489,19 @@ def validate_load():
     )
 
 
-def validate_real_model(data: dict, suffix: str = ""):
+def validate_real_model(data: dict, example: str) -> None:
+    created = datetime.fromisoformat(data["created_iso"])
+    check(created.utcoffset() is not None, "Missing live run time zone")
+    check(data["request"].strip(), "Missing review question")
     check(data["state"] == SUCCESS and data["publication"], "Missing real publication")
     check(
         data["search"]["provider"] == "arxiv" and data["search"]["papers_reviewed"] > 0,
         "Missing live search",
     )
     check(
-        data["report_path"] == f"example_summary{suffix}.md",
+        data["report_path"] == "example_summary.md",
         "Real report must be portable",
     )
-    example = (report.MEASUREMENTS / data["report_path"]).read_text()
     evidence = data["evidence"]
     check(
         all(
@@ -510,7 +512,7 @@ def validate_real_model(data: dict, suffix: str = ""):
                 "real_output_confirmed",
             )
         )
-        and example[:300] == data["report_preview"]
+        and example.strip()
         and not example.startswith(evidence["mock_signature"]),
         "Invalid real-model report",
     )
@@ -562,13 +564,9 @@ def main():
         validate_failures(report.load_results("failures"))
         validate_events(report.load_results("events"))
         validate_load()
-        first = report.load_results("real_llm")
-        second = report.load_results("real_llm_recommendation")
-        validate_real_model(first)
-        validate_real_model(second, "_recommendation")
-        check(
-            first["publication"] != second["publication"],
-            "Same live run recorded twice",
+        validate_real_model(
+            report.load_results("real_llm"),
+            (report.MEASUREMENTS / "example_summary.md").read_text(encoding="utf-8"),
         )
         cleanup = json.loads(
             (report.MEASUREMENTS / "integration_cleanup.json").read_text()
@@ -593,7 +591,7 @@ def main():
         raise SystemExit(f"Measurement validation failed: {exc}") from exc
     print(
         "Verified 10 recovery cases, 8 event cases, 13 load "
-        "runs, 2 live reviews, cleanup and report."
+        "runs, 1 live review, cleanup and report."
     )
 
 

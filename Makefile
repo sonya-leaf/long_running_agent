@@ -10,7 +10,7 @@ DOCKER_EXPERIMENTS := $(addprefix docker-,$(EXPERIMENTS))
 .NOTPARALLEL:
 .PHONY: help setup dev demo server worker api test test-unit test-integration \
   integration-suite test-dashboard test-browser lint format check clean $(EXPERIMENTS) \
-  exp-real-llm exp-real-pair report-gen exp-validate report docker-config docker-build \
+  exp-real-llm report-gen exp-validate report docker-config docker-build \
   docker-up docker-down docker-reset docker-logs docker-ps docker-temporal \
   docker-test docker-integration docker-exp-validate docker-report-gen \
   docker-report $(DOCKER_EXPERIMENTS)
@@ -24,6 +24,7 @@ help:
 	  'make server            Start persistent Temporal for tests or experiments' \
 	  'make integration-suite Run isolated mock tests on a running Temporal server' \
 	  'make report            Rerun all simulations on a running Temporal server' \
+	  'make exp-real-llm      Publish and verify one live review (API key required)' \
 	  'make docker-up         Build and start the container stack' \
 	  'make docker-down       Stop it and keep both data volumes'
 
@@ -94,10 +95,7 @@ $(EXPERIMENTS) report-gen exp-validate:
 
 exp-real-llm:
 	HARNESS_FORCE_MOCK=0 $(PY) -m experiments.run_real_llm
-
-exp-real-pair:
-	HARNESS_FORCE_MOCK=0 LITERATURE_REQUEST= $(PY) -m experiments.run_real_llm --case evaluation
-	HARNESS_FORCE_MOCK=0 LITERATURE_REQUEST= $(PY) -m experiments.run_real_llm --case recommendation
+	$(MAKE) report-gen exp-validate
 
 report: $(EXPERIMENTS) report-gen exp-validate
 

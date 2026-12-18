@@ -11,14 +11,14 @@ from pathlib import Path
 
 from src import config, runner
 from src.api_client import HarnessClient
+from src.config import ROOT
+from src.models import CLOSED_STATES
 from src.registry import count_publications
 
-ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "report" / "measurements" / "literature_summary"
-QUESTIONS = {
-    "evaluation": "How do researchers evaluate retrieval-augmented generation?",
-    "recommendation": "Which approaches address cold start in recommender systems?",
-}
+from .report_gen import MEASUREMENTS
+from .validate_results import validate_real_model
+
+DEFAULT_QUESTION = "How do researchers evaluate retrieval-augmented generation?"
 MOCK_HEADING = "# Related work (simulated)"
 
 
@@ -46,8 +46,11 @@ def wait_for_draft(client: HarnessClient, job_id: str) -> dict:
     deadline = time.monotonic() + 600
     phase = None
     while time.monotonic() < deadline:
-        status = client.get_job(job_id)["body"]
-        if status["state"] in {"FAILED", "CANCELLED", "TIMED_OUT", "REJECTED"}:
+        response = client.get_job(job_id)
+        if response["status"] != 200:
+            raise RuntimeError(f"Cannot read job {job_id} (HTTP {response['status']})")
+        status = response["body"]
+        if status["state"] in CLOSED_STATES:
             raise RuntimeError(f"{job_id} ended before approval. {status.get('error')}")
         if status.get("phase") != phase:
             phase = status["phase"]
@@ -87,7 +90,7 @@ def run_review(client: HarnessClient, question: str, data: Path) -> tuple[dict, 
         raise RuntimeError(f"Approval failed. {decision['body']}")
     final = client.wait_for_terminal(job_id, timeout=300)
     finished = time.monotonic()
-    if final["state"] != "SUCCEEDED" or not final.get("publication"):
+    if final["state"] != "SUCCEEDED" or final.get("publication") != job_id:
         raise RuntimeError(f"Publication failed. {final.get('error')}")
     saved = (data / "reports" / f"{job_id}.md").read_text()
     if saved != draft or client.read_report(job_id) != draft:
@@ -124,14 +127,14 @@ def run_review(client: HarnessClient, question: str, data: Path) -> tuple[dict, 
         },
         "elapsed_seconds": round(finished - started, 3),
         "approval_to_terminal_seconds": round(finished - approved, 3),
-        "report_preview": saved[:300],
+        "report_path": "example_summary.md",
         "cost": None,
         "cost_reason": "The response includes token counts without a billed amount.",
     }
     return result, saved
 
 
-def run_case(case: str, question: str) -> None:
+def run_reference(question: str) -> None:
     port = int(os.environ.get("REAL_LLM_API_PORT", "8001"))
     tag = uuid.uuid4().hex[:10]
     scheduler_id = f"scheduler-realllm-{tag}"
@@ -163,12 +166,11 @@ def run_case(case: str, question: str) -> None:
         stack.callback(client.close)
         result, text = run_review(client, question, data)
 
-    suffix = "" if case == "evaluation" else "_recommendation"
-    result["report_path"] = f"example_summary{suffix}.md"
-    OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / result["report_path"]).write_text(text, encoding="utf-8")
-    (OUT / f"real_llm{suffix}_results.json").write_text(
-        json.dumps(result, indent=2) + "\n"
+    validate_real_model(result, text)
+    MEASUREMENTS.mkdir(parents=True, exist_ok=True)
+    (MEASUREMENTS / result["report_path"]).write_text(text, encoding="utf-8")
+    (MEASUREMENTS / "real_llm_results.json").write_text(
+        json.dumps(result, indent=2) + "\n", encoding="utf-8"
     )
     stats = result["llm"]
     print(
@@ -179,7 +181,6 @@ def run_case(case: str, question: str) -> None:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--case", choices=QUESTIONS, default="evaluation")
     parser.add_argument("question", nargs="*")
     args = parser.parse_args()
     if not config.SETTINGS.llm_api_key:
@@ -187,13 +188,11 @@ def main():
             "Set LLM_API_KEY in your private .env or shell before a live run."
         )
     question = (
-        " ".join(args.question)
-        or os.getenv("LITERATURE_REQUEST")
-        or QUESTIONS[args.case]
+        " ".join(args.question) or os.getenv("LITERATURE_REQUEST") or DEFAULT_QUESTION
     )
     try:
-        run_case(args.case, question)
-    except (RuntimeError, TimeoutError) as exc:
+        run_reference(question)
+    except (RuntimeError, TimeoutError, ValueError) as exc:
         raise SystemExit(f"Review stopped. {exc}") from exc
 
 

@@ -3,6 +3,7 @@
 import csv
 import json
 import math
+from datetime import datetime, timezone
 from pathlib import Path
 from statistics import mean
 
@@ -137,7 +138,7 @@ def events_table() -> str:
     for key, label in (
         ("approval_receipt_latency", "Server · approval received → running"),
         ("cancel_receipt_latency", "Server · cancel received → stopped"),
-        ("event_to_terminal_latency", "Client · approval → exit waiting"),
+        ("approval_to_resume_latency", "Client · approval → exit waiting"),
         ("cancel_to_stop_latency", "Client · cancel → stopped"),
         ("cancel_to_terminal_latency", "Client · cancel → persisted terminal status"),
     ):
@@ -368,64 +369,49 @@ def overload_table() -> str:
 
 
 def real_llm_table() -> str:
-    rows = []
-    questions = []
-    tokens = 0
-    calls = 0
+    data = load_results("real_llm")
+    llm = data["llm"]
+    search = data["search"]
     base = "measurements/literature_summary"
-    for index, name in enumerate(("real_llm", "real_llm_recommendation"), start=1):
-        data = load_results(name)
-        llm = data["llm"]
-        tokens += llm["total_tokens"]
-        calls += llm["calls"]
-        search = data["search"]
-        relevant = sum(note["relevant"] for note in search["notes"])
-        pdfs = sum(p["text_source"] == "arxiv_pdf" for p in search["assessments"])
-        questions.append(
-            f"{index}. [{data['request']}]({base}/{data['report_path']}) "
-            f"— [per-call data]({base}/{name}_results.json) · `{data['model']}`"
-        )
-        rows.append(
-            (
-                index,
-                data["state"],
-                data["publications"],
-                search["papers_reviewed"],
-                pdfs,
-                relevant,
-                llm["calls"],
-                f"{llm['prompt_tokens']:,}",
-                f"{llm['completion_tokens']:,}",
-                f"{llm['latency_seconds']:.2f}",
-                f"{data['elapsed_seconds']:.2f}",
-            )
-        )
+    created = datetime.fromisoformat(data["created_iso"]).astimezone(timezone.utc)
+    relevant = sum(note["relevant"] for note in search["notes"])
+    pdfs = sum(p["text_source"] == "arxiv_pdf" for p in search["assessments"])
     return "\n\n".join(
         [
             "### Live arXiv and DeepSeek",
-            "\n".join(questions),
+            f"[{data['request']}]({base}/{data['report_path']}) "
+            f"· [Per-call data]({base}/real_llm_results.json)",
+            f"{created:%Y-%m-%d %H:%M:%S UTC} · `{data['model']}` · "
+            f"**{data['state']}** · {data['publications']} publication",
             _table(
                 [
-                    "Run",
-                    "State",
-                    "Publications",
                     "Papers",
                     "PDFs",
                     "Relevant",
                     "Calls",
                     "Input tokens",
                     "Output tokens",
+                    "Total tokens",
                     "Model s",
                     "Total s",
                 ],
-                rows,
+                [
+                    (
+                        search["papers_reviewed"],
+                        pdfs,
+                        relevant,
+                        llm["calls"],
+                        f"{llm['prompt_tokens']:,}",
+                        f"{llm['completion_tokens']:,}",
+                        f"{llm['total_tokens']:,}",
+                        f"{llm['latency_seconds']:.2f}",
+                        f"{data['elapsed_seconds']:.2f}",
+                    )
+                ],
             ),
-            f"The two publications used **{tokens:,} tokens** across {calls} "
-            "authenticated responses. PDFs count papers with extracted text. "
-            "The model also sees the abstracts. "
-            "Model time sums response latencies. Total "
-            "time includes retrieval, workflow "
-            "coordination, automated approval and observation of the terminal state.",
+            "PDFs count papers with extracted text. The model also sees the abstracts. "
+            "Model time sums response latencies. Total time includes retrieval, "
+            "workflow coordination, approval and the final status check.",
         ]
     )
 

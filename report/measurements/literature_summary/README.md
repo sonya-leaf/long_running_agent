@@ -16,9 +16,7 @@ and SVG. Each simulation uses its own registry and scheduler.
 | `sustained_results.json` | Balanced arrivals and work shares under saturation. |
 | `sustained_fairness_results.json` | Imbalanced arrivals and progress of minority tenants under saturation. |
 | `integration_cleanup.json` | Workflow count remaining on the isolated integration queue after teardown. |
-| `live_search_diagnostic.json` | First failed search before the rate-limit fix. This historical diagnostic is separate from the two completed reviews. |
-| [RAG measurements](real_llm_results.json) · [review](example_summary.md) | Live search, notes, authenticated model responses, token use, timing and digest of the approved RAG review. |
-| [Recommendation measurements](real_llm_recommendation_results.json) · [review](example_summary_recommendation.md) | The same fields for the cold-start review. |
+| [Reference measurements](real_llm_results.json) · [review](example_summary.md) | Live search, notes, authenticated model responses, token use, timing and SHA-256 digest of the approved review. |
 
 ## Reading a load run
 
@@ -51,8 +49,8 @@ and SVG. Each simulation uses its own registry and scheduler.
 ## Reading an event run
 
 `approval_receipt_latency` and `cancel_receipt_latency` match server receipt
-timestamps to persisted transitions. The legacy field `event_to_terminal_latency`
-holds client time to **exit approval waiting**. The client also records observed
+timestamps to persisted transitions. `approval_to_resume_latency` measures
+client time to **exit approval waiting**. The client also records observed
 cancellation and confirmation in SQLite. Samples and percentiles are rounded
 independently to milliseconds. The first approval scenario contributes an
 additional client observation.
