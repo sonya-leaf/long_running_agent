@@ -1,8 +1,10 @@
 import json
 import time
+from collections import Counter
+from datetime import datetime
 
 from .config import DATA_DIR
-from .models import REJECTED_STATE
+from .models import REJECTED_STATE, TERMINAL_STATES
 
 LOG_FILE = DATA_DIR / "correlated.log"
 STRUCTURED_LOG = DATA_DIR / "structured.log"
@@ -42,21 +44,18 @@ def pct(data, p: float):
 def _seconds(iso: str) -> float | None:
     if not iso:
         return None
-    from datetime import datetime
-
     try:
         return datetime.fromisoformat(iso).timestamp()
-    except Exception:
+    except (ValueError, TypeError):
         return None
 
 
 def compute_metrics(jobs: list[dict], work_by_user: dict | None = None) -> dict:
     by_key = {}  # (tenant, class) -> {"wait": [...], "done": [...]}
     all_wait, all_complete = [], []
-    rejected, expired, succeeded, cancelled = 0, 0, 0, 0
-    work_share = {}  # tenant -> completed count
+    outcomes = Counter()
+    work_share = Counter()
     created_times, completed_times = [], []
-    complete_counts = {"SUCCEEDED": 0, "FAILED": 0, "CANCELLED": 0, "TIMED_OUT": 0}
 
     for j in jobs:
         created = _seconds(j.get("created_iso"))
@@ -75,18 +74,9 @@ def compute_metrics(jobs: list[dict], work_by_user: dict | None = None) -> dict:
             created_times.append(created)
             completed_times.append(completed)
         status = j.get("status")
-        if status == REJECTED_STATE:
-            rejected += 1
-        if status in ("TIMED_OUT",):
-            expired += 1
-        if status == "SUCCEEDED":
-            succeeded += 1
-        if status == "CANCELLED":
-            cancelled += 1
-        if status in complete_counts:
-            complete_counts[status] += 1
-        if status in ("SUCCEEDED", "FAILED", "CANCELLED", "TIMED_OUT"):
-            work_share[j.get("tenant_id")] = work_share.get(j.get("tenant_id"), 0) + 1
+        outcomes[status] += 1
+        if status in TERMINAL_STATES:
+            work_share[j.get("tenant_id")] += 1
 
     # Throughput over the real observation window: from the earliest job created
     # (experiment start) to the last completion.
@@ -109,7 +99,7 @@ def compute_metrics(jobs: list[dict], work_by_user: dict | None = None) -> dict:
             "complete_max": max(w["complete"]) if w["complete"] else None,
         }
 
-    total_completed = sum(work_share.values()) or 1
+    total_completed = work_share.total()
     completed_share = {u: round(c / total_completed, 3) for u, c in work_share.items()}
 
     # processed_work_share_by_user: normalized actual activity execution time
@@ -130,11 +120,11 @@ def compute_metrics(jobs: list[dict], work_by_user: dict | None = None) -> dict:
             "max_wait": max(all_wait) if all_wait else None,
             "complete_p50": pct(all_complete, 0.5),
             "complete_p95": pct(all_complete, 0.95),
-            "rejected": rejected,
-            "expired": expired,
-            "cancelled": cancelled,
-            "succeeded": succeeded,
-            "completed": sum(complete_counts.values()),
+            "rejected": outcomes[REJECTED_STATE],
+            "expired": outcomes["TIMED_OUT"],
+            "cancelled": outcomes["CANCELLED"],
+            "succeeded": outcomes["SUCCEEDED"],
+            "completed": total_completed,
             "throughput_per_s": throughput,
         },
         "by_group": {f"{k[0]}:{k[1]}": bucket(k) for k in by_key},
@@ -168,7 +158,6 @@ def event_metrics(
         by_outcome[o] = by_outcome.get(o, 0) + 1
     # Redeliveries and deduplicated events are separate metrics.
     deduplicated_events = by_outcome.get("deduplicated", 0)
-    duplicate = deduplicated_events  # a duplicate event = one the workflow deduplicated
     late = by_outcome.get("late_approval", 0) + by_outcome.get(
         "ignored_decision_fixed", 0
     )
@@ -189,7 +178,7 @@ def event_metrics(
         "total": len(events),
         "by_outcome": by_outcome,
         "delivered": delivered,
-        "duplicate": duplicate,
+        "duplicate": deduplicated_events,
         "deduplicated_events": deduplicated_events,  # workflow-level dedup count
         "late": late,
         "invalid": invalid,

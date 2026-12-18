@@ -93,12 +93,6 @@ def _spec_from_row(row: dict) -> models.JobSpec:
     )
 
 
-# Replayed requests must not restart terminal or rejected jobs.
-_TERMINAL_OR_REJECTED = {s.value for s in models.TERMINAL_STATES} | {
-    models.REJECTED_STATE
-}
-
-
 def _payload_matches(spec: models.JobSpec, req: CreateJobRequest) -> bool:
     """Return whether an idempotent retry has the original payload."""
     requested = spec.requested_deadline_iso
@@ -173,7 +167,7 @@ async def _admit(req: CreateJobRequest, key: str) -> JSONResponse:
             raise HTTPException(
                 409, "idempotency_key already used with a different payload"
             )
-        if existing["status"] in _TERMINAL_OR_REJECTED:
+        if existing["status"] in models.CLOSED_STATES:
             return _replay(existing)
     job_id = spec.job_id
     try:
@@ -181,7 +175,7 @@ async def _admit(req: CreateJobRequest, key: str) -> JSONResponse:
             admission = await tc.get_admission(job_id) if existing else "pending"
             if admission == "pending":
                 current = registry.get(job_id)
-                if current["status"] in _TERMINAL_OR_REJECTED:
+                if current["status"] in models.CLOSED_STATES:
                     return _replay(current)
                 if current["status"] == models.JobState.QUEUED:
                     await tc.submit_job(spec)
@@ -234,7 +228,7 @@ async def _await_admission(
             return admission
         # The scheduler forgets a job after recording its terminal projection.
         state = registry.get(job_id)["status"]
-        if state in _TERMINAL_OR_REJECTED:
+        if state in models.CLOSED_STATES:
             return "rejected" if state == models.REJECTED_STATE else "admitted"
         await asyncio.sleep(0.05)
 
@@ -257,7 +251,7 @@ async def get_job(job_id: str):
     row = registry.get(job_id)
     if not row:
         raise HTTPException(404, "job not found")
-    if row["status"] in _TERMINAL_OR_REJECTED:
+    if row["status"] in models.CLOSED_STATES:
         view = registry.job_view(job_id)
         if view:
             return _merge_status(view["details"], row)
@@ -349,7 +343,7 @@ async def _register_and_deliver(job_id: str, req: EventRequest):
     # Resolve local rejections in the same commit as the event. An API crash
     # must never turn a known invalid event into a pending signal.
     local = None
-    if state in _TERMINAL_OR_REJECTED:
+    if state in models.CLOSED_STATES:
         local = "ignored_terminal"
     elif (
         state == models.JobState.QUEUED and event.event_type != models.EventType.CANCEL
@@ -530,7 +524,7 @@ async def _relay_once(
             else bool(d["awaiting_approval"]),
         )
         row = registry.get(d["job_id"])
-        if row is None or row["status"] in _TERMINAL_OR_REJECTED:
+        if row is None or row["status"] in models.CLOSED_STATES:
             registry.update_delivery_outcome(d["id"], "ignored_terminal")
             progressed = True
             continue

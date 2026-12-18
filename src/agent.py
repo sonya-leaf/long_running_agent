@@ -364,12 +364,6 @@ class OpenAILLM:
         self._key = SETTINGS.llm_api_key
         if not self._key:
             raise PermanentError("no LLM API key set (LLM_API_KEY in .env)")
-        self.stats = {
-            "calls": 0,
-            "prompt_tokens": 0,
-            "completion_tokens": 0,
-            "latency": 0.0,
-        }
 
     async def _post(self, url, headers, json):
         import httpx
@@ -380,9 +374,7 @@ class OpenAILLM:
             return await client.post(url, headers=headers, json=json)
 
     async def _chat(self, system: str, user: str) -> str:
-        import time as _time
-
-        t0 = _time.perf_counter()
+        t0 = time.perf_counter()
         try:
             r = await self._post(
                 f"{self._base}/chat/completions",
@@ -401,14 +393,10 @@ class OpenAILLM:
             # Network errors, 408/429, and 5xx are retried; other 4xx are permanent.
             raise classify_http_error(e)(f"llm api error: {e}") from e
         data = r.json()
-        self.stats["calls"] += 1
-        latency = _time.perf_counter() - t0
-        self.stats["latency"] += latency
+        latency = time.perf_counter() - t0
         usage = data.get("usage") or {}
         prompt_tokens = usage.get("prompt_tokens", 0)
         completion_tokens = usage.get("completion_tokens", 0)
-        self.stats["prompt_tokens"] += prompt_tokens
-        self.stats["completion_tokens"] += completion_tokens
         self._log_call(
             self.model, self._base, prompt_tokens, completion_tokens, latency
         )

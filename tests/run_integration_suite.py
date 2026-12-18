@@ -12,14 +12,11 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def main():
-    # Isolate the suite with a fresh data directory and a
-    # UNIQUE scheduler workflow id + task queue per run, so a re-run never collides
-    # with (or inherits) state left by an earlier run.
     run_tag = f"integration-{uuid.uuid4().hex[:10]}"
     data_dir = ROOT / "data" / run_tag
     data_dir.mkdir(parents=True, exist_ok=True)
-    scheduler_id = f"scheduler-{uuid.uuid4().hex[:10]}"
-    task_queue = f"research-agent-{uuid.uuid4().hex[:10]}"
+    scheduler_id = f"scheduler-{run_tag}"
+    task_queue = f"research-agent-{run_tag}"
 
     port = int(os.environ.get("HARNESS_API_PORT", "8000"))
     env = {
@@ -47,7 +44,6 @@ def main():
     w = None
     code = 1
     try:
-        runner.terminate_scheduler(scheduler_id)
         api = runner.start_api(env=env, port=port)
         w = runner.start_worker(env=env)
         code = subprocess.run(
@@ -68,10 +64,7 @@ def main():
             w.stop()
         if api:
             api.stop()
-        # Task 6: after the tests, not just the scheduler but every ABANDON child
-        # workflow must be terminated. Postcondition: 0 running workflows remain on
-        # this run's unique task queue. Record the result so the validator can
-        # re-check the "no leftover workflows" guarantee offline.
+        # Children can outlive their scheduler. Check the entire isolated queue.
         leftover = runner.terminate_task_queue(task_queue, scheduler_id)
         cleanup = {
             "task_queue": task_queue,

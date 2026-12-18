@@ -23,6 +23,7 @@ TERMINAL_STATES = {
     JobState.CANCELLED,
     JobState.TIMED_OUT,
 }
+CLOSED_STATES = frozenset(TERMINAL_STATES | {REJECTED_STATE})
 
 
 def as_obj(value, cls):

@@ -6,9 +6,7 @@ from pathlib import Path
 from typing import Optional
 
 from .config import REGISTRY_DB
-from .models import REJECTED_STATE, TERMINAL_STATES, JobState
-
-FINAL = (*sorted(TERMINAL_STATES), REJECTED_STATE)
+from .models import CLOSED_STATES, JobState
 
 
 class JobRegistry:
@@ -220,7 +218,7 @@ class JobRegistry:
             ):
                 raise ValueError("Projection identity or state mismatch")
             # A delayed/retried Activity cannot reopen a finished job.
-            placeholders = ",".join("?" for _ in FINAL)
+            placeholders = ",".join("?" for _ in CLOSED_STATES)
             with self._conn:
                 # Even if the original signal response was lost, a projection
                 # from a worker proves that the scheduler received this job.
@@ -231,7 +229,7 @@ class JobRegistry:
                 cursor = self._conn.execute(
                     f"UPDATE jobs SET {', '.join(fields)} WHERE job_id=? "
                     f"AND status NOT IN ({placeholders})",
-                    (*args, *FINAL),
+                    (*args, *CLOSED_STATES),
                 )
                 if cursor.rowcount == 0:
                     return False
@@ -314,45 +312,6 @@ class JobRegistry:
             ),
         )
         return int(cur.lastrowid)
-
-    def log_event(
-        self,
-        event_id: str,
-        job_id: str,
-        event_type: str,
-        payload: dict,
-        received_iso: str,
-        outcome: str,
-    ) -> int:
-        """Record one event delivery and return its delivery-log row id.
-
-        Each event ID has a single identity row. Repeated deliveries append
-        attempts to the delivery log and increment the identity row's counter.
-        """
-        with self._lock:
-            self._conn.execute("BEGIN IMMEDIATE")
-            try:
-                self._conn.execute(
-                    "INSERT OR IGNORE INTO events (event_id, job_id, event_type, "
-                    "payload, received_iso, outcome, delivery_count) "
-                    "VALUES (?,?,?,?,?,?,0)",
-                    (
-                        event_id,
-                        job_id,
-                        event_type,
-                        json.dumps(payload),
-                        received_iso,
-                        outcome,
-                    ),
-                )
-                did = self._append_delivery(
-                    event_id, job_id, event_type, payload, received_iso, outcome, None
-                )
-                self._conn.commit()
-                return did
-            except Exception:
-                self._conn.rollback()
-                raise
 
     def update_delivery_outcome(self, delivery_id: int, outcome: str) -> None:
         """Refine the outcome of a previously logged delivery (used after the API

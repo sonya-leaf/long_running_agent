@@ -55,7 +55,6 @@ class ResearchJobWorkflow:
         self.report_path: str = ""
         self.publication: str = ""
         self.pending_approval: models.ApprovalRequest | None = None
-        self.approval_received: bool = False
         self.approval_decision: str | None = None  # once set (approve|reject), fixed
         self.cancel_requested: bool = False
         self.resume_granted: bool = False
@@ -149,7 +148,6 @@ class ResearchJobWorkflow:
                         "state_after": self.state,
                     }
                 else:
-                    self.approval_received = True
                     self.approval_decision = decision
                     self.approvals.append({"approval_id": aid, "decision": decision})
                     self.event_results[event.event_id] = {
@@ -616,7 +614,6 @@ class ResearchJobWorkflow:
             datetime.fromisoformat(snap.deadline_iso) if snap.deadline_iso else None
         )
         self.approval_decision = snap.approval_decision
-        self.approval_received = snap.approval_decision is not None
         self.cancel_requested = snap.cancel_requested
         self.pending_approval = models.as_obj(
             snap.pending_approval, models.ApprovalRequest
@@ -669,7 +666,7 @@ class ResearchJobWorkflow:
                 raise _DeadlineExceeded()
             try:
                 await workflow.wait_condition(
-                    lambda: self.approval_received
+                    lambda: self.approval_decision is not None
                     or self.cancel_requested
                     or self._events_since_continue >= self._cfg().max_events_per_job,
                     timeout=remaining,

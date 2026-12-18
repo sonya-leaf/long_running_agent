@@ -10,9 +10,7 @@ import uuid
 import httpx
 
 from .api_client import HarnessClient
-from .models import REJECTED_STATE, TERMINAL_STATES
-
-CLOSED = {*TERMINAL_STATES, REJECTED_STATE}
+from .models import CLOSED_STATES, REJECTED_STATE
 
 
 def parser() -> argparse.ArgumentParser:
@@ -70,7 +68,7 @@ def status(client, job_id, wait):
     end = time.monotonic() + wait
     while True:
         job = checked(client.get_job(job_id))
-        if not wait or job["state"] in CLOSED or job.get("awaiting_approval"):
+        if not wait or job["state"] in CLOSED_STATES or job.get("awaiting_approval"):
             return job
         if time.monotonic() >= end:
             raise TimeoutError(f"{job_id} is still {job['state']}. Check status again.")

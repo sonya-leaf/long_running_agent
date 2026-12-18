@@ -4,6 +4,8 @@ import uuid
 
 import httpx
 
+from .models import CLOSED_STATES
+
 
 def _json(r):
     try:
@@ -102,16 +104,15 @@ class HarnessClient:
     def wait_for_terminal(
         self, job_id: str, timeout: float = 120.0, poll: float = 0.5
     ) -> dict:
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            s = self.get_job(job_id)["body"]
-            if s["state"] in (
-                "SUCCEEDED",
-                "FAILED",
-                "CANCELLED",
-                "TIMED_OUT",
-                "REJECTED",
-            ):
-                return s
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            response = self.get_job(job_id)
+            if response["status"] != 200:
+                raise RuntimeError(
+                    f"Cannot read job {job_id} (HTTP {response['status']})"
+                )
+            job = response["body"]
+            if job["state"] in CLOSED_STATES:
+                return job
             time.sleep(poll)
         raise TimeoutError(f"job {job_id} did not reach a terminal state in {timeout}s")

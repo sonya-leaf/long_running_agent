@@ -76,33 +76,23 @@ def test_percentile():
     assert metrics.pct([], 0.5) is None
 
 
-def test_registry_event_dedup_global_and_consistency(tmp_path):
-    """event_id is globally unique: cross-job reuse or a changed envelope is a
-    conflict; an identical redelivery is allowed and keeps the dedup table and the
-    delivery log consistent (delivery_count == number of delivery rows)."""
+def test_confirmed_redelivery_has_one_identity_and_two_attempts(tmp_path):
     from src.registry import JobRegistry
 
     reg = JobRegistry(tmp_path / "r.db")
-    iso = "2026-01-01T00:00:00+00:00"
-    d1 = reg.log_event("E1", "job1", "approval", {"a": 1}, iso, "approved")
-    # identical redelivery -> allowed, dedup row stays 1, delivery rows become 2
-    d2 = reg.log_event("E1", "job1", "approval", {"a": 1}, iso, "deduplicated")
-    assert d1 != d2
-    ev = reg.get_events("job1")
-    assert len([e for e in ev if e["event_id"] == "E1"]) == 1  # one dedup row
-    assert [e for e in ev if e["event_id"] == "E1"][0]["delivery_count"] == 2
-    assert (
-        len([r for r in reg.get_event_deliveries("job1") if r["event_id"] == "E1"]) == 2
-    )
-    # dedup table and delivery log are consistent after update_delivery_outcome
-    reg.update_delivery_outcome(d1, "approved")
-    reg.update_delivery_outcome(d2, "deduplicated")
-    outs = [
-        r["outcome"] for r in reg.get_event_deliveries("job1") if r["event_id"] == "E1"
-    ]
-    assert outs == ["approved", "deduplicated"]
-    # count_redeliveries reflects the one redelivery
+    event = ("E1", "job1", "approval", {"a": 1}, "2026-01-01T00:00:00+00:00")
+    _, first, _, _ = reg.register_event(*event)
+    reg.update_delivery_outcome(first, "approved")
+    status, second, previous, _ = reg.register_event(*event)
+    assert (status, previous) == ("redelivery", "approved")
+    assert first != second
+    (identity,) = reg.get_events("job1")
+    assert identity["delivery_count"] == 2
+    assert identity["outcome"] == "approved"
+    deliveries = reg.get_event_deliveries("job1")
+    assert [row["outcome"] for row in deliveries] == ["approved", "deduplicated"]
     assert reg.count_redeliveries() == 1
+    reg.close()
 
 
 def test_register_event_atomic_conflict_and_dedup(tmp_path):
@@ -237,7 +227,7 @@ def test_outbox_relay_leaves_delivery_pending_on_failed_signal(tmp_path):
     )
     # job1 is not terminal
     reg.update_status("job1", m.JobState.RUNNING.value)
-    reg.log_event("E1", "job1", "approval", {"a": 1}, "", "delivering")
+    reg.register_event("E1", "job1", "approval", {"a": 1}, "")
 
     # try_signal returns False -> not delivered, delivery stays 'delivering'
     fake = _FakeTemporalClient(delivered=False)
@@ -276,7 +266,7 @@ def test_outbox_relay_delivers_and_confirms(tmp_path):
         },
     )
     reg.update_status("job1", m.JobState.WAITING_EVENT.value)
-    did = reg.log_event("E1", "job1", "approval", {"a": 1}, "", "delivering")
+    _, did, _, _ = reg.register_event("E1", "job1", "approval", {"a": 1}, "")
 
     fake = _FakeTemporalClient(delivered=True, outcome="approved")
     progressed = asyncio.run(_relay_once(fake, reg))
@@ -1156,7 +1146,6 @@ def test_premature_approval_stays_inert_when_delivered_later():
     wf.late_events = 0
     wf.cancel_requested = False
     wf.approval_decision = None
-    wf.approval_received = False
     wf.approvals = []
     wf.pending_approval = models.ApprovalRequest(
         approval_id="j1:approval:1", job_id="j1", draft_summary="draft", created_iso=""
@@ -1176,7 +1165,7 @@ def test_premature_approval_stays_inert_when_delivered_later():
         )
     )
     assert wf.approval_decision is None, "premature approval must not be accepted"
-    assert wf.approval_received is False
+    assert wf.approvals == []
     assert wf.event_results["premature-approval"]["outcome"] == "late_approval"
     assert wf.late_events == 1
 

@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from src.api_client import HarnessClient
+from src.models import CLOSED_STATES, TERMINAL_STATES
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("HARNESS_INTEGRATION") != "1",
@@ -16,7 +17,6 @@ pytestmark = pytest.mark.skipif(
 BASE = os.environ.get("HARNESS_API_BASE") or (
     f"http://127.0.0.1:{os.environ.get('HARNESS_API_PORT', '8000')}"
 )
-TERMINAL = ("SUCCEEDED", "FAILED", "CANCELLED", "TIMED_OUT")
 
 
 @pytest.fixture(scope="module")
@@ -39,7 +39,7 @@ def _wait(client, jid, wanted, timeout=120):
         s = client.get_job(jid)["body"]
         if s["state"] in wanted:
             return s
-        if s["state"] in (*TERMINAL, "REJECTED"):
+        if s["state"] in CLOSED_STATES:
             pytest.fail(f"{jid} reached {s['state']} while waiting for {wanted}")
         time.sleep(0.2)
     raise TimeoutError(f"{jid} not in {wanted}")
@@ -276,7 +276,7 @@ def test_cancel_while_running(client):
                 "cancelled_while_queued",
             )
             break
-        if s["state"] in TERMINAL:
+        if s["state"] in TERMINAL_STATES:
             break
         time.sleep(0.05)
     fin = client.wait_for_terminal(j, timeout=60)
@@ -438,13 +438,13 @@ def test_crash_before_signal_redelivery_delivers(client):
     reg = _registry()
     eid = "ob-" + uuid.uuid4().hex[:6]
     # Simulate the crash: delivery is durable in SQLite as 'delivering' but never sent.
-    reg.log_event(
+    reg.register_event(
         eid,
         j,
         "approval",
         {"decision": "approve", "approval_id": aid},
         "",
-        "delivering",
+        awaiting_approval=True,
     )
     # A client retry with the SAME event_id completes the pending delivery (delivers).
     r = client.approve(j, aid, event_id=eid)
@@ -582,13 +582,13 @@ def test_outbox_auto_delivery_before_signal(client):
     reg = _registry()
     eid = "ob1-" + uuid.uuid4().hex[:8]
     # Simulate a crash after registration but before signaling.
-    reg.log_event(
+    reg.register_event(
         eid,
         j,
         "approval",
         {"decision": "approve", "approval_id": aid},
         "",
-        "delivering",
+        awaiting_approval=True,
     )
     # NO client call — the background relay must deliver it automatically
     assert client.wait_for_terminal(j, timeout=60)["state"] == "SUCCEEDED"
@@ -873,10 +873,10 @@ def test_cancel_dispatch_race_durable(client):
             deadline = time.time() + 5
             while (
                 time.time() < deadline
-                and client.get_job(jid)["body"]["state"] not in TERMINAL
+                and client.get_job(jid)["body"]["state"] not in TERMINAL_STATES
             ):
                 time.sleep(0.2)
-            if client.get_job(jid)["body"]["state"] not in TERMINAL:
+            if client.get_job(jid)["body"]["state"] not in TERMINAL_STATES:
                 client.cancel(jid)
             fin = client.wait_for_terminal(jid, timeout=40)
             if fin["state"] == "CANCELLED":
@@ -902,7 +902,9 @@ def test_scheduler_multiple_rollovers(client):
                 s = client.get_job(jid)["body"]
                 if s["state"] == "WAITING_EVENT" and s.get("pending_approval_id"):
                     client.approve(jid, s["pending_approval_id"])
-            if all(client.get_job(j)["body"]["state"] in TERMINAL for j in _active):
+            if all(
+                client.get_job(j)["body"]["state"] in TERMINAL_STATES for j in _active
+            ):
                 return
             time.sleep(0.5)
 
@@ -953,10 +955,10 @@ def test_fairness_no_starvation(client):
             ):
                 client.approve(jid, s["pending_approval_id"])
                 approved.add(jid)
-        if all(states[j] in TERMINAL for j in ids):
+        if all(states[j] in TERMINAL_STATES for j in ids):
             break
         time.sleep(0.5)
-    assert all(states[j] in TERMINAL for j in ids), f"jobs starved: {states}"
+    assert all(states[j] in TERMINAL_STATES for j in ids), f"jobs starved: {states}"
 
 
 def test_concurrency_limit_respected(client):
@@ -981,7 +983,7 @@ def test_concurrency_limit_respected(client):
         assert snap["running_total"] <= mc, "global concurrency limit exceeded"
         for u, n in (snap.get("running_per_user") or {}).items():
             assert n <= mpu, f"per-user concurrency limit exceeded for {u}"
-        if client.get_job(ids[-1])["body"]["state"] in TERMINAL:
+        if client.get_job(ids[-1])["body"]["state"] in TERMINAL_STATES:
             break
         time.sleep(0.2)
     else:
@@ -995,7 +997,7 @@ def _wait_queued(client, jid, timeout=40):
         s = client.get_job(jid)["body"]
         if s["state"] == "QUEUED":
             return s
-        if s["state"] in TERMINAL:
+        if s["state"] in TERMINAL_STATES:
             return s
         time.sleep(0.05)
     raise TimeoutError(f"{jid} never observed queued")

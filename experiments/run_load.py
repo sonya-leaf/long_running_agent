@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 from src import metrics as met
 from src import runner
 from src.api_client import HarnessClient
+from src.models import CLOSED_STATES
 from src.registry import read_work_totals
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -146,14 +147,8 @@ class AutoApprover(threading.Thread):
         self._stopping.set()
 
 
-def _all_terminal(c: HarnessClient) -> bool:
-    term = {"SUCCEEDED", "FAILED", "CANCELLED", "TIMED_OUT", "REJECTED"}
-    return all(r.get("status") in term for r in c.list_jobs())
-
-
 def _non_terminal(c: HarnessClient) -> list[dict]:
-    term = {"SUCCEEDED", "FAILED", "CANCELLED", "TIMED_OUT", "REJECTED"}
-    return [r for r in c.list_jobs() if r.get("status") not in term]
+    return [r for r in c.list_jobs() if r.get("status") not in CLOSED_STATES]
 
 
 def submit_stream(client, workload, policy, seed, start, deadline, stopped):
@@ -355,7 +350,11 @@ def run_once(
                     # Fully drained iff the whole workload is terminal AND the scheduler
                     # has nothing queued/running/waiting (active_total == 0). Require a
                     # few consecutive clean snapshots so we never stop on a transient.
-                    if sender.done() and snap["active_total"] == 0 and _all_terminal(c):
+                    if (
+                        sender.done()
+                        and snap["active_total"] == 0
+                        and not _non_terminal(c)
+                    ):
                         drained += 1
                     else:
                         drained = 0
