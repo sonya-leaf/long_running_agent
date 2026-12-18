@@ -39,26 +39,28 @@ A percentile uses linear interpolation at rank `(n − 1) × p` on sorted values
 
 ### Recovery and idempotency
 
-| Scenario | Outcome | Total s | Repeated step · attempts | Publications |
-| --- | --- | --- | --- | --- |
-| S0 Baseline | SUCCEEDED | 3.51 | — | 1 |
-| S1 Transient failure | SUCCEEDED | 4.74 | publish ×2 | 1 |
-| S2 Retry limit | FAILED | 1.86 | search ×2 | 0 |
-| S3 Permanent error | FAILED | 1.39 | — | 0 |
-| S4 Lost publication ACK | SUCCEEDED | 5.09 | publish ×2 | 1 |
-| S5 Restart during approval | SUCCEEDED | 13.57 | — | 1 |
-| S6 Restart during planning | SUCCEEDED | 29.90 | plan_search ×2 | 1 |
-| S7 Step limit | FAILED | 2.30 | — | 0 |
-| S8 Restart after planning | SUCCEEDED | 18.77 | — | 1 |
-| S9 Changed worker settings | FAILED | 12.52 | search ×2 | 0 |
+| Scenario | Outcome | Total s | Started | Finished | Repeated step · attempts | Publications |
+| --- | --- | --- | --- | --- | --- | --- |
+| S0 Baseline | SUCCEEDED | 3.02 | 7 | 7 | — | 1 |
+| S1 Transient failure | SUCCEEDED | 4.20 | 8 | 8 | publish ×2 | 1 |
+| S2 Retry limit | FAILED | 1.56 | 3 | 3 | search ×2 | 0 |
+| S3 Permanent error | FAILED | 1.01 | 3 | 3 | — | 0 |
+| S4 Lost publication ACK | SUCCEEDED | 4.52 | 8 | 8 | publish ×2 | 1 |
+| S5 Restart during approval | SUCCEEDED | 17.16 | 7 | 7 | — | 1 |
+| S6 Restart during planning | SUCCEEDED | 29.49 | 8 | 7 | plan_search ×2 | 1 |
+| S7 Step limit | FAILED | 1.45 | 3 | 3 | — | 0 |
+| S8 Restart after planning | SUCCEEDED | 18.16 | 7 | 7 | — | 1 |
+| S9 Changed worker settings | FAILED | 12.38 | 4 | 3 | plan_search ×2 | 0 |
 
-Recovery times in seconds, measured from the restored worker’s readiness marker.
+Started counts physical attempts recorded before the call. Finished includes successful and failed returns. A worker kill can leave an attempt without a duration. S5 compared the SHA-256 digests of the draft before shutdown, the copy read during the outage and the published report. All three matched.
+
+Recovery times in seconds. The S5 kill-to-ready interval includes the offline read. Only a live query counts as recovery.
 
 | Run | Kill → ready | Ready → first step | Ready → waiting | Ready → terminal | Extra calls |
 | --- | --- | --- | --- | --- | --- |
-| S5 | 1.52 | 8.93 | 8.62 | 9.82 | 0 |
-| S6 | 1.43 | 9.2 | 24.56 | 28.24 | 1 |
-| S8 | 2.4 | 11.57 | 13.75 | 14.87 | 0 |
+| S5 | 5.21 | 8.97 | 8.86 | 9.42 | 0 |
+| S6 | 1.22 | 9.45 | 24.65 | 28.27 | 1 |
+| S8 | 1.17 | 12.69 | 14.45 | 15.51 | 0 |
 
 ### External events
 
@@ -71,82 +73,85 @@ Recovery times in seconds, measured from the restored worker’s readiness marke
 | E5 Approval and cancellation at publication | SUCCEEDED | 1 |
 | E6 Worker restart while waiting | SUCCEEDED | 1 |
 | E7 Deadline during publication | SUCCEEDED | 1 |
-| E8 Decision and cancellation near deadline | CANCELLED | 0 |
+| E8 Decision and cancellation near deadline | TIMED_OUT | 0 |
 
 | Observation | n | p50 s | p95 s | Max s |
 | --- | --- | --- | --- | --- |
-| Server · approval received → running | 30 | 0.067 | 0.171 | 0.196 |
-| Server · cancel received → stopped | 30 | 0.078 | 0.513 | 0.518 |
-| Client · approval → exit waiting | 31 | 0.127 | 0.189 | 0.197 |
-| Client · cancel → stopped | 30 | 0.135 | 0.514 | 0.522 |
-| Client · cancel → persisted terminal status | 30 | 0.137 | 0.516 | 0.574 |
+| Server · approval received → running | 30 | 0.091 | 0.209 | 0.266 |
+| Server · cancel received → stopped | 30 | 0.484 | 0.605 | 0.62 |
+| Client · approval → exit waiting | 31 | 0.146 | 0.222 | 0.268 |
+| Client · cancel → stopped | 30 | 0.484 | 0.609 | 0.62 |
+| Client · cancel → persisted terminal status | 30 | 0.487 | 0.617 | 0.645 |
 
-Of 79 deliveries, 1 repeated an event ID, 3 arrived too late for a decision and 5 arrived after closure. The log shows **0 invalid transitions** and **0 terminal mutations**. The outbox had 0 pending deliveries.
+Of 79 deliveries, 1 repeated an event ID, 3 arrived too late for a decision and 6 arrived after closure. The log shows **0 invalid transitions** and **0 terminal mutations**. The outbox had 0 pending deliveries.
 
 ### Scheduling under a burst
 
-Each column averages three runs. Rejections, timeouts and violations are totals.
+Each column averages three runs. Rejections, timeouts, HTTP retries and violations are totals.
 
 | Metric | FIFO | Round robin |
 | --- | --- | --- |
 | Completed jobs | 200.00 | 200.00 |
-| Wait p50, s | 25.22 | 23.56 |
-| Wait p95, s | 62.32 | 70.76 |
-| Longest wait, s | 66.16 | 75.26 |
-| Jobs per second | 1.67 | 1.55 |
-| Largest queue | 130.67 | 133.33 |
-| Oldest queued job, s | 65.78 | 74.87 |
-| Peak steady queue | 1.00 | 1.00 |
-| Peak burst queue | 65.33 | 111.33 |
-| Drain after burst, s | 68.36 | 77.78 |
+| Wait p50, s | 27.24 | 26.16 |
+| Wait p95, s | 66.03 | 77.39 |
+| Longest wait, s | 70.34 | 82.35 |
+| Jobs per second | 1.61 | 1.46 |
+| Largest queue | 134.33 | 129.33 |
+| Oldest queued job, s | 70.05 | 82.03 |
+| Peak steady queue | 1.00 | 1.33 |
+| Peak burst queue | 127.67 | 69.33 |
+| Drain after burst, s | 72.68 | 85.80 |
 | Rejections | 0 | 0 |
 | Timeouts | 0 | 0 |
+| HTTP retries | 4 | 9 |
 | Cap violations | 0 | 0 |
 
-Compared with FIFO, round robin changed the mean of the per-class p95 waits by **-45.9% for Bob and Carol** and **+18.2% for Alice**. Each class and seed has equal weight in these comparisons. Across all jobs, the mean run-level p95 changed by +13.5% and throughput by -7.3%.
+Compared with FIFO, round robin changed the mean of the per-class p95 waits by **-43.5% for Bob and Carol** and **+21.7% for Alice**. Each class and seed has equal weight in these comparisons. Across all jobs, the mean run-level p95 changed by +17.2% and throughput by -9.5%.
 
 ![Queue length and running slots over time for seed 1](queue.svg)
 
 The shaded band marks the planned burst. The top panel uses every sample. The lower panel averages slot counts in two-second windows and marks the final empty sample for each policy.
 
-Offer lag measures how late the driver started each request relative to its scheduled time. The last three columns show each tenant’s share of timed Activity work.
+Offer lag measures how late the driver started each request relative to its scheduled time. POST latency runs from the first request to the admission response, including retries. The last three columns show each tenant’s share of timed Activity work.
 
-| Seed | Policy | n | Offer lag p95 ms | Wait p95 s | Max s | Jobs/s | alice | bob | carol |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | fifo | 200 | 9.9 | 64.46 | 67.87 | 1.64 | 60.0% | 20.0% | 20.0% |
-| 1 | fair | 200 | 1452.6 | 71.55 | 76.36 | 1.52 | 60.0% | 20.0% | 20.0% |
-| 2 | fifo | 200 | 8.6 | 61.78 | 65.96 | 1.68 | 60.0% | 20.0% | 20.0% |
-| 2 | fair | 200 | 10.1 | 71.75 | 76.51 | 1.55 | 59.9% | 20.0% | 20.0% |
-| 3 | fifo | 200 | 9.9 | 60.70 | 64.65 | 1.68 | 60.0% | 20.0% | 20.0% |
-| 3 | fair | 200 | 10.1 | 68.98 | 72.90 | 1.58 | 60.0% | 20.0% | 20.0% |
+| Seed | Policy | n | Offer lag p95 ms | POST p95 s | Wait p95 s | Max s | Jobs/s | alice | bob | carol |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | fifo | 200 | 5.1 | 2.90 | 67.02 | 70.79 | 1.60 | 60.0% | 20.0% | 20.0% |
+| 1 | fair | 200 | 5.1 | 1.78 | 77.07 | 83.07 | 1.46 | 60.0% | 20.1% | 19.9% |
+| 2 | fifo | 200 | 5.1 | 1.22 | 64.71 | 69.56 | 1.63 | 60.0% | 20.0% | 20.0% |
+| 2 | fair | 200 | 5.1 | 6.31 | 81.02 | 86.02 | 1.40 | 59.9% | 20.1% | 20.0% |
+| 3 | fifo | 200 | 5.1 | 3.02 | 66.37 | 70.66 | 1.60 | 60.0% | 20.0% | 19.9% |
+| 3 | fair | 200 | 5.1 | 3.53 | 74.06 | 77.95 | 1.51 | 60.0% | 20.0% | 20.0% |
 
-The largest p95 offer lag was 1.453 s for round robin on seed 1. Paired runs share the same scheduled stream. Differences in actual dispatch and admission times also contribute to the observed waits.
+The largest p95 offer lag was 0.005 s for round robin on seed 2. Paired runs share the same scheduled stream. Differences in actual dispatch and admission times also contribute to the observed waits.
 
 Waiting time in seconds from creation to first execution. Counts sum the observations across seeds. Each time is the mean of three per-run statistics.
 
 | Tenant | Class | FIFO n | p50 | p95 | Max | Fair n | p50 | p95 | Max |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| alice | short | 180 | 19.32 | 62.61 | 65.92 | 180 | 38.97 | 72.76 | 75.17 |
-| alice | long | 180 | 25.71 | 59.36 | 65.49 | 180 | 46.25 | 71.44 | 74.35 |
-| bob | short | 60 | 32.47 | 61.13 | 62.11 | 60 | 15.30 | 32.64 | 34.12 |
-| bob | long | 60 | 31.28 | 61.31 | 64.77 | 60 | 13.39 | 33.43 | 35.00 |
-| carol | short | 60 | 20.01 | 58.72 | 63.05 | 60 | 11.66 | 31.65 | 33.00 |
-| carol | long | 60 | 20.82 | 58.61 | 62.68 | 60 | 13.96 | 31.96 | 33.79 |
+| alice | short | 180 | 21.26 | 66.57 | 69.95 | 180 | 42.82 | 79.88 | 82.12 |
+| alice | long | 180 | 27.74 | 63.35 | 69.22 | 180 | 51.63 | 78.18 | 81.19 |
+| bob | short | 60 | 33.75 | 65.11 | 66.12 | 60 | 17.06 | 37.40 | 38.63 |
+| bob | long | 60 | 32.64 | 65.38 | 68.47 | 60 | 14.81 | 37.00 | 39.96 |
+| carol | short | 60 | 21.11 | 62.69 | 66.95 | 60 | 12.64 | 34.93 | 36.78 |
+| carol | long | 60 | 21.49 | 62.54 | 66.82 | 60 | 14.98 | 35.26 | 38.17 |
 
 ### Additional overload experiments
 
 The single burst uses whole-run work shares. Flow experiments use cumulative shares at the last sample with full capacity and a backlog.
 
-| Stream | Policy | n | Wait p95 s | Peak queue | alice | bob | carol |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Single burst | fifo | 120 | 92.36 | 112.0 | 33.3% | 33.3% | 33.3% |
-| Single burst | fair | 120 | 96.49 | 109.0 | 33.3% | 33.3% | 33.4% |
-| Balanced flow | fifo | 120 | 43.29 | 92.0 | 33.3% | 33.3% | 33.3% |
-| Balanced flow | fair | 120 | 42.96 | 92.0 | 33.8% | 32.6% | 33.6% |
-| Imbalanced flow | fifo | 120 | 50.75 | 92.0 | 52.2% | 24.7% | 23.0% |
-| Imbalanced flow | fair | 120 | 57.64 | 86.0 | 34.3% | 34.3% | 31.4% |
+| Stream | Policy | n | Wait p95 s | Peak queue | HTTP retries | alice | bob | carol |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Single burst | fifo | 120 | 94.74 | 109.0 | 0 | 33.2% | 33.6% | 33.2% |
+| Single burst | fair | 120 | 96.38 | 110.0 | 2 | 33.2% | 33.3% | 33.5% |
+| Balanced flow | fifo | 120 | 47.45 | 82.0 | 1 | 33.3% | 33.4% | 33.3% |
+| Balanced flow | fair | 120 | 44.52 | 90.0 | 0 | 33.9% | 32.3% | 33.8% |
+| Imbalanced flow | fifo | 120 | 53.51 | 92.0 | 2 | 51.4% | 25.2% | 23.4% |
+| Imbalanced flow | fair | 120 | 62.14 | 92.0 | 0 | 35.6% | 34.9% | 29.5% |
 
-With the admission limit set to 4, the API returned **HTTP 429 for 31 of 40** requests. 9 succeeded and 0 expired.
+On HTTP 500 or 503, the driver retried with the original creation key. Each accepted job has exactly one publication in the registry.
+
+With the admission limit set to 4, the API returned **HTTP 429 for 32 of 40** requests. 8 succeeded and 0 expired.
 
 ### Live arXiv and DeepSeek
 
@@ -155,10 +160,10 @@ With the admission limit set to 4, the API returned **HTTP 429 for 31 of 40** re
 
 | Run | State | Publications | Papers | PDFs | Relevant | Calls | Input tokens | Output tokens | Model s | Total s |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | SUCCEEDED | 1 | 3 | 3 | 3 | 3 | 30,332 | 1,538 | 10.26 | 17.24 |
-| 2 | SUCCEEDED | 1 | 3 | 3 | 3 | 3 | 32,656 | 1,615 | 9.91 | 17.17 |
+| 1 | SUCCEEDED | 1 | 3 | 3 | 3 | 3 | 33,418 | 1,219 | 10.65 | 21.65 |
+| 2 | SUCCEEDED | 1 | 3 | 3 | 3 | 3 | 33,777 | 1,746 | 14.32 | 22.33 |
 
-The two publications used **66,141 tokens** across 6 authenticated responses. PDFs count papers with extracted text. The model also sees the abstracts. Model time sums response latencies. Total time includes retrieval, workflow coordination, automated approval and observation of the terminal state.
+The two publications used **70,160 tokens** across 6 authenticated responses. PDFs count papers with extracted text. The model also sees the abstracts. Model time sums response latencies. Total time includes retrieval, workflow coordination, automated approval and observation of the terminal state.
 
 <!-- AUTO-TABLES:END -->
 
@@ -173,9 +178,14 @@ immediately on a permanent error. S4 commits before simulating a lost
 acknowledgment. Its retry reads the same row. The count of duplicate
 **logical** side effects is zero.
 
-S5 restarts while the draft is waiting. The post-restart step time includes
-the driver's approval. S8 is the stronger test of automatic recovery. A
-five-second durable timer separates planning from search. The driver kills
+S5 restarts while the draft is waiting. With the worker stopped, the
+driver reads the saved status and draft from SQLite. The failed live query
+adds up to four seconds to the kill-to-ready interval. The measurement of
+resumption waits for the replacement worker to answer a live query. The
+post-restart step time includes the driver's approval.
+
+S8 tests automatic recovery. A five-second durable timer separates planning
+from search. The driver kills
 the worker during this pause. Search is the first step on the replacement
 worker, before any approval or other external signal. The planning attempt
 sequence stays at `[1]`.
@@ -235,10 +245,14 @@ first for seed 2.
 - **Steady load** schedules one arrival per second through 40 s, below
   measured throughput. The queue stays small.
 - **Burst** schedules 160 more arrivals at 80 ms intervals through 52.8 s.
-  The driver dispatches HTTP requests on a monotonic clock with up to 16
-  simultaneous admissions in flight. Approval and sampling run independently.
-  The CSV records each scheduled time, actual offer, creation and response
-  code. The digest covers the ordered input, including tenant and class.
+  The driver dispatches HTTP requests on a monotonic clock with up to 64
+  simultaneous requests in flight. Approval and sampling run independently.
+  The CSV records each scheduled time, actual offer, creation time, response
+  time, HTTP attempts and response code. The API permits up to eight
+  concurrent admission checks. Clients can therefore wait before the job
+  is created. This time appears in POST latency. Initial queue wait starts
+  at creation, and the intervals can overlap. The digest covers the ordered
+  input, including tenant and class.
   Network and scheduling delays can still affect arrival order.
 - **Recovery** stops submissions and waits for four successive empty samples
   with every job terminal. Drain time starts at the planned end of the burst.
@@ -263,8 +277,9 @@ Whole-run work shares converge toward the input mix once every job finishes.
 For a view during saturation, the supplemental flows schedule 120 jobs
 at 100 ms intervals with four global slots and two per tenant. The imbalanced
 flow uses a 60/20/20 split. The single burst uses two slots and one per
-tenant. Work is accumulated Activity execution time, including simulated
-delays. It excludes approval waits. Shares at the last saturated sample are
+tenant. Its 120 jobs are scheduled for the same instant and sent in
+bounded groups as HTTP capacity becomes available. Work is accumulated
+Activity execution time, including simulated delays. It excludes approval waits. Shares at the last saturated sample are
 cumulative and depend on job durations. Equal turns cannot guarantee equal
 CPU time. All tenants made progress in these finite runs. Continued excess
 demand eventually exhausts the admission budget and new requests receive

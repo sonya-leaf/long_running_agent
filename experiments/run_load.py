@@ -22,6 +22,9 @@ DATA = ROOT / "data" / "load"
 MEASUREMENTS = ROOT / "report" / "measurements" / "literature_summary"
 
 USERS = ["alice", "bob", "carol"]
+# Enough outstanding HTTP requests to keep the 80 ms schedule during an
+# admission stall. The server independently limits unfinished jobs.
+MAX_IN_FLIGHT = 64
 # (user, job_class, count): alice submits 3x as many jobs as bob and carol.
 # while every user x class group keeps >= 20 samples so per-group p95 distributions
 # are valid. Total 200 jobs; alice 120, bob 40, carol 40.
@@ -158,9 +161,11 @@ def submit_stream(client, workload, policy, seed, start, deadline, stopped):
 
     def submit(planned, user, job_class, identity):
         offered = time.monotonic() - start
+        requests = 0
         while not stopped.is_set():
             if time.monotonic() >= deadline:
                 raise TimeoutError(f"Admission timed out for {identity}")
+            requests += 1
             result = client.create_job(
                 tenant_id=user,
                 idempotency_key=identity,
@@ -175,13 +180,17 @@ def submit_stream(client, workload, policy, seed, start, deadline, stopped):
             return {
                 "planned_s": planned,
                 "offered_s": round(offered, 5),
+                "answered_s": round(time.monotonic() - start, 5),
+                "http_attempts": requests,
                 "admission_status": result["status"],
             }
         raise InterruptedError(f"Stopped admission for {identity}")
 
     # Bounded parallelism also covers the simultaneous contention workload.
     # Record actual dispatch time in the worker, including any pool delay.
-    with ThreadPoolExecutor(max_workers=16, thread_name_prefix="arrival") as pool:
+    with ThreadPoolExecutor(
+        max_workers=MAX_IN_FLIGHT, thread_name_prefix="arrival"
+    ) as pool:
         submissions = {}
         for planned, user, job_class, key in workload:
             if stopped.wait(max(0, start + planned - time.monotonic())):
@@ -363,6 +372,10 @@ def run_once(
         res = met.compute_metrics(rows, work_by_user=work)
         lag = [r["offered_s"] - r["planned_s"] for r in rows]
         res["offer_delay_p95"] = round(met.pct(lag, 0.95), 5)
+        latency = [r["answered_s"] - r["offered_s"] for r in rows]
+        res["admission_latency_p95"] = round(met.pct(latency, 0.95), 5)
+        res["max_in_flight"] = MAX_IN_FLIGHT
+        res["http_retries"] = sum(r["http_attempts"] - 1 for r in rows)
         res["policy"] = policy
         res["application_scenario"] = "literature_summary"
         res["seed"] = seed
@@ -382,6 +395,8 @@ def run_once(
             "idempotency_key",
             "planned_s",
             "offered_s",
+            "answered_s",
+            "http_attempts",
             "admission_status",
             "work_s",
             "attempts",

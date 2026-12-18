@@ -53,6 +53,8 @@ def failures_table() -> str:
                 f"S{i} {name}",
                 job["state"],
                 f"{job['completion_seconds']:.2f}",
+                sum(len(seq) for seq in attempts.values()),
+                len(job["finished_steps"]),
                 ", ".join(repeated) or "—",
                 job["publications"],
             )
@@ -84,13 +86,20 @@ def failures_table() -> str:
                     "Scenario",
                     "Outcome",
                     "Total s",
+                    "Started",
+                    "Finished",
                     "Repeated step · attempts",
                     "Publications",
                 ],
                 rows,
             ),
-            "Recovery times in seconds, measured from the "
-            "restored worker’s readiness marker.",
+            "Started counts physical attempts recorded before the call. Finished "
+            "includes successful and failed returns. A worker kill can leave an "
+            "attempt without a duration. S5 compared the SHA-256 digests of the "
+            "draft before shutdown, the copy read during the outage and the "
+            "published report. All three matched.",
+            "Recovery times in seconds. The S5 kill-to-ready interval includes "
+            "the offline read. Only a live query counts as recovery.",
             _table(
                 [
                     "Run",
@@ -204,6 +213,9 @@ def load_tables() -> str:
             [label, *(sum(r["overall"][key] for r in runs[p]) for p in POLICIES)]
         )
     rows.append(
+        ["HTTP retries", *(sum(r["http_retries"] for r in runs[p]) for p in POLICIES)]
+    )
+    rows.append(
         [
             "Cap violations",
             *(sum(len(r["concurrency_violations"]) for r in runs[p]) for p in POLICIES),
@@ -222,6 +234,7 @@ def load_tables() -> str:
                     policy,
                     overall["completed"],
                     f"{1000 * run['offer_delay_p95']:.1f}",
+                    f"{run['admission_latency_p95']:.2f}",
                     f"{overall['wait_p95']:.2f}",
                     f"{overall['max_wait']:.2f}",
                     f"{overall['throughput_per_s']:.2f}",
@@ -244,7 +257,7 @@ def load_tables() -> str:
         [
             "### Scheduling under a burst",
             "Each column averages three runs. Rejections, "
-            "timeouts and violations are totals.",
+            "timeouts, HTTP retries and violations are totals.",
             _table(header, rows),
             policy_effect(runs),
             "![Queue length and running slots over time for seed 1](queue.svg)",
@@ -252,7 +265,9 @@ def load_tables() -> str:
             "sample. The lower panel averages slot counts in two-second windows "
             "and marks the final empty sample for each policy.",
             "Offer lag measures how late the driver started each request "
-            "relative to its scheduled time. The last three columns show each "
+            "relative to its scheduled time. POST latency runs from the first "
+            "request to the admission response, including retries. "
+            "The last three columns show each "
             "tenant’s share of timed Activity work.",
             _table(
                 [
@@ -260,6 +275,7 @@ def load_tables() -> str:
                     "Policy",
                     "n",
                     "Offer lag p95 ms",
+                    "POST p95 s",
                     "Wait p95 s",
                     "Max s",
                     "Jobs/s",
@@ -316,6 +332,7 @@ def overload_table() -> str:
                     overall["succeeded"],
                     f"{overall['wait_p95']:.2f}",
                     run["max_queue_len"],
+                    run["http_retries"],
                     *[f"{share[u]:.1%}" for u in USERS],
                 )
             )
@@ -327,7 +344,20 @@ def overload_table() -> str:
             "The single burst uses whole-run work shares. "
             "Flow experiments use cumulative "
             "shares at the last sample with full capacity and a backlog.",
-            _table(["Stream", "Policy", "n", "Wait p95 s", "Peak queue", *USERS], rows),
+            _table(
+                [
+                    "Stream",
+                    "Policy",
+                    "n",
+                    "Wait p95 s",
+                    "Peak queue",
+                    "HTTP retries",
+                    *USERS,
+                ],
+                rows,
+            ),
+            "On HTTP 500 or 503, the driver retried with the original creation "
+            "key. Each accepted job has exactly one publication in the registry.",
             "With the admission limit set to "
             f"{rejection['queue_limit']}, the API returned "
             f"**HTTP 429 for {rejection['rejected_api_429']} "

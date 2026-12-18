@@ -1,3 +1,4 @@
+import hashlib
 import json
 import time
 import uuid
@@ -97,7 +98,11 @@ def _wait_state(c, jid, wanted, timeout=120):
     dl = time.time() + timeout
     while time.time() < dl:
         s = c.get_job(jid)["body"]
-        if s["state"] in wanted and s.get("run_id"):
+        if (
+            s["state"] in wanted
+            and s.get("run_id")
+            and s.get("status_source") != "snapshot"
+        ):
             return s
         time.sleep(0.4)
     raise TimeoutError(f"{jid} did not reach {wanted}")
@@ -311,9 +316,21 @@ def _run(env):
     j = c.create_job(tenant_id="u5", idempotency_key="s5", job_class="short")["body"][
         "job_id"
     ]
-    _wait_state(c, j, {"WAITING_EVENT"}, timeout=60)
+    before = _wait_state(c, j, {"WAITING_EVENT"}, timeout=60)
+    until = time.monotonic() + 10
+    while not any(
+        r["job_id"] == j and r["status"] == "WAITING_EVENT" for r in c.list_jobs()
+    ):
+        if time.monotonic() > until:
+            raise TimeoutError("Approval snapshot was not committed")
+        time.sleep(0.05)
+    draft = c.read_report(j)
     t_kill = time.time()
     w.kill()
+    offline = c.get_job(j)["body"]
+    offline_draft = c.read_report(j)
+    if offline.get("status_source") != "snapshot" or draft != offline_draft:
+        raise RuntimeError("The waiting draft did not survive the outage")
     ready_file = DATA / "ready_s5.marker"
     ready_file.unlink(missing_ok=True)
     w = runner.start_worker(env={**env, "WORKER_READY_FILE": str(ready_file)})
@@ -327,6 +344,13 @@ def _run(env):
     attempts = _step_attempts(j)  # every completed step must be attempt 1 only
     results["S5_restart_between_steps"] = {
         "state_after_restart": resumed["state"],
+        "snapshot_during_outage": offline["status_source"] == "snapshot",
+        "approval_preserved": before["pending_approval_id"]
+        == offline["pending_approval_id"]
+        == aid,
+        "draft_sha256": hashlib.sha256(draft.encode()).hexdigest(),
+        "offline_sha256": hashlib.sha256(offline_draft.encode()).hexdigest(),
+        "published_sha256": hashlib.sha256(c.read_report(j).encode()).hexdigest(),
         "recovery": _recovery_block(j, t_kill, t_ready, t_waiting, t_terminal),
         "attempts": attempts,
         "recovery_summary": met.summarize_attempts(attempts),
@@ -508,6 +532,7 @@ def _run(env):
             completion_seconds=round(elapsed.total_seconds(), 3),
             publications=_pub_count(row["job_id"]),
             attempts=_step_attempts(row["job_id"]),
+            finished_steps=registry.activity_summary(row["job_id"], 100)["steps"],
         )
     registry.close()
     print("\n=== PART 1 RESULTS ===")

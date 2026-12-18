@@ -39,7 +39,11 @@ def _wait(c, jid, wanted, timeout=90):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         status = c.get_job(jid)["body"]
-        if status["state"] in wanted and status.get("run_id"):
+        if (
+            status["state"] in wanted
+            and status.get("run_id")
+            and status.get("status_source") != "snapshot"
+        ):
             return status
         time.sleep(0.1)
     raise TimeoutError(f"{jid} did not reach {wanted}")

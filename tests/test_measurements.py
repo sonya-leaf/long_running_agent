@@ -94,6 +94,9 @@ def test_recovery_reader_observes_physical_attempts(tmp_path, monkeypatch):
         ("SUCCEEDED", "attempts", "0", "invalid successful execution"),
         ("SUCCEEDED", "work_s", "35", "work totals"),
         ("SUCCEEDED", "planned_s", "999", "arrival mismatch"),
+        ("SUCCEEDED", "answered_s", "-1", "admission timing"),
+        ("SUCCEEDED", "http_attempts", "0", "admission timing"),
+        ("SUCCEEDED", "http_attempts", "9", "admission summary"),
         ("SUCCEEDED", "publications", "0", "invalid successful execution"),
     ],
 )
@@ -187,3 +190,18 @@ def test_single_policy_run_defaults_to_private_output(tmp_path, monkeypatch):
     )
     run_load.main()
     assert (tmp_path / "manual" / "complete").exists()
+
+
+def test_draft_change_during_worker_outage_is_detected():
+    data = report.load_results("failures")
+    data["S5_restart_between_steps"]["offline_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="S5 draft"):
+        validate_failures(data)
+
+
+def test_claim_of_completed_attempt_after_worker_kill_is_detected():
+    data = report.load_results("failures")
+    steps = data["S6_final"]["finished_steps"]
+    steps.append({**steps[-1], "step": "plan_search", "attempt": 1})
+    with pytest.raises(ValueError, match="S6 interrupted"):
+        validate_failures(data)

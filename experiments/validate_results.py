@@ -3,6 +3,7 @@
 import csv
 import hashlib
 import json
+from collections import Counter
 from datetime import datetime
 from math import isclose, isfinite
 
@@ -92,6 +93,47 @@ def validate_failures(data: dict) -> None:
             run["recovery_summary"]["extra_calls"] == summary["extra_calls"],
             f"S{i} extra calls",
         )
+    outage = data["S5_restart_between_steps"]
+    check(
+        outage["snapshot_during_outage"]
+        and outage["approval_preserved"]
+        and len(outage["draft_sha256"]) == 64
+        and outage["draft_sha256"]
+        == outage["offline_sha256"]
+        == outage["published_sha256"],
+        "S5 draft or approval identity changed",
+    )
+    for i, job in enumerate(jobs):
+        started = Counter(
+            (name, attempt)
+            for name, attempts in job["attempts"].items()
+            for attempt in attempts
+        )
+        finished = Counter((s["step"], s["attempt"]) for s in job["finished_steps"])
+        check(
+            finished <= started
+            and all(
+                isfinite(s["duration_s"])
+                and s["duration_s"] >= 0
+                and s["outcome"] in ("failed", "completed")
+                for s in job["finished_steps"]
+            ),
+            f"S{i} invalid finished step",
+        )
+        if i not in (6, 9):
+            check(finished == started, f"S{i} missing finished steps")
+        if i == 6:
+            check(
+                started - finished == Counter({("plan_search", 1): 1}),
+                "S6 interrupted attempt",
+            )
+        if job["state"] == SUCCESS:
+            published = [
+                s
+                for s in job["finished_steps"]
+                if s["step"] == "publish" and s["outcome"] == "completed"
+            ]
+            check(len(published) == 1, f"S{i} publication acknowledgment")
     between = data["S8_recovery_between_steps"]
     check(
         between["steps_paused_after"] == ["plan_search"]
@@ -296,6 +338,8 @@ def validate_job_rows(run: dict, jobs: list[dict], workload: list) -> None:
     )
     work = {}
     lag = []
+    latency = []
+    retries = 0
     for line, job in enumerate(jobs, 2):
         where = f"{name} line {line}"
         user = job["tenant_id"]
@@ -308,6 +352,14 @@ def validate_job_rows(run: dict, jobs: list[dict], workload: list) -> None:
             f"{where} arrival mismatch",
         )
         lag.append(offered - planned)
+        answered = float(job["answered_s"])
+        requests = int(job["http_attempts"])
+        check(
+            isfinite(answered) and answered >= offered and requests >= 1,
+            f"{where} admission timing",
+        )
+        latency.append(answered - offered)
+        retries += requests - 1
         seconds = float(job["work_s"])
         attempts = int(job["attempts"])
         published = int(job["publications"])
@@ -337,6 +389,12 @@ def validate_job_rows(run: dict, jobs: list[dict], workload: list) -> None:
                 f"{where} unexpected job outcome or side effect",
             )
     check(round(pct(lag, 0.95), 5) == run["offer_delay_p95"], f"{name} offer delay")
+    check(
+        round(pct(latency, 0.95), 5) == run["admission_latency_p95"]
+        and retries == run["http_retries"]
+        and run["max_in_flight"] == run_load.MAX_IN_FLIGHT,
+        f"{name} admission summary",
+    )
     check(
         {u: round(v, 3) for u, v in work.items()}
         == run["processed_work_seconds_by_user"],

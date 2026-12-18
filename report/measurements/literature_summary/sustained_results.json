@@ -3,78 +3,78 @@
     "fifo": {
       "overall": {
         "n": 120,
-        "wait_p50": 22.109572052955627,
-        "wait_p95": 43.28516100645065,
-        "max_wait": 46.11659097671509,
-        "complete_p50": 23.661290049552917,
-        "complete_p95": 45.134216439723964,
+        "wait_p50": 25.73706543445587,
+        "wait_p95": 47.445246028900144,
+        "max_wait": 51.312361001968384,
+        "complete_p50": 27.35733151435852,
+        "complete_p95": 50.27694547176361,
         "rejected": 0,
         "expired": 0,
         "cancelled": 0,
         "succeeded": 120,
         "completed": 120,
-        "throughput_per_s": 2.03715039198764
+        "throughput_per_s": 1.8645951481696124
       },
       "by_group": {
         "carol:long": {
           "n_wait": 20,
-          "wait_p50": 20.839829564094543,
-          "wait_p95": 40.97039605379105,
-          "wait_max": 44.066447019577026,
+          "wait_p50": 23.80921506881714,
+          "wait_p95": 46.11917742490769,
+          "wait_max": 49.11244511604309,
           "n_complete": 20,
-          "complete_p50": 23.514665484428406,
-          "complete_p95": 44.01630507707596,
-          "complete_max": 46.56587791442871
+          "complete_p50": 26.671768188476562,
+          "complete_p95": 49.28386237621307,
+          "complete_max": 51.61254405975342
         },
         "alice:long": {
           "n_wait": 20,
-          "wait_p50": 21.366272449493408,
-          "wait_p95": 42.16703532934189,
-          "wait_max": 43.26558494567871,
+          "wait_p50": 24.963353514671326,
+          "wait_p95": 47.44954472780228,
+          "wait_max": 49.161550998687744,
           "n_complete": 20,
-          "complete_p50": 23.855672001838684,
-          "complete_p95": 45.13421643972397,
-          "complete_max": 45.6155309677124
+          "complete_p50": 27.761038541793823,
+          "complete_p95": 50.27694547176361,
+          "complete_max": 51.361472845077515
         },
         "carol:short": {
           "n_wait": 20,
-          "wait_p50": 21.787050485610962,
-          "wait_p95": 42.188860058784485,
-          "wait_max": 43.657106161117554,
+          "wait_p50": 25.68534243106842,
+          "wait_p95": 47.31017181873322,
+          "wait_max": 47.31193804740906,
           "n_complete": 20,
-          "complete_p50": 23.5616774559021,
-          "complete_p95": 43.54179064035416,
-          "complete_max": 45.107059955596924
+          "complete_p50": 27.285491466522217,
+          "complete_p95": 48.97292581796646,
+          "complete_max": 49.21160292625427
         },
         "alice:short": {
           "n_wait": 20,
-          "wait_p50": 15.689431071281433,
-          "wait_p95": 45.40233720541001,
-          "wait_max": 46.11659097671509,
+          "wait_p50": 18.812213897705078,
+          "wait_p95": 50.501953995227815,
+          "wait_max": 51.312361001968384,
           "n_complete": 20,
-          "complete_p50": 17.189303517341614,
-          "complete_p95": 46.687038850784305,
-          "complete_max": 47.11543107032776
+          "complete_p50": 20.486359000205994,
+          "complete_p95": 51.98862415552139,
+          "complete_max": 52.561705112457275
         },
         "bob:short": {
           "n_wait": 20,
-          "wait_p50": 23.086409091949463,
-          "wait_p95": 35.585748934745794,
-          "wait_max": 40.715123891830444,
+          "wait_p50": 26.55858850479126,
+          "wait_p95": 39.741915714740756,
+          "wait_max": 45.15806818008423,
           "n_complete": 20,
-          "complete_p50": 24.38706660270691,
-          "complete_p95": 36.588425123691565,
-          "complete_max": 41.766042947769165
+          "complete_p50": 27.90887749195099,
+          "complete_p95": 41.10928138494492,
+          "complete_max": 46.857245206832886
         },
         "bob:long": {
           "n_wait": 20,
-          "wait_p50": 26.909517407417297,
-          "wait_p95": 41.685504698753356,
-          "wait_max": 44.06671118736267,
+          "wait_p50": 30.11017394065857,
+          "wait_p95": 45.97607468366623,
+          "wait_max": 49.07557702064514,
           "n_complete": 20,
-          "complete_p50": 29.859867930412292,
-          "complete_p95": 44.41456735134125,
-          "complete_max": 46.41652798652649
+          "complete_p50": 32.98474395275116,
+          "complete_p95": 49.093344283103946,
+          "complete_max": 51.607850074768066
         }
       },
       "completed_job_share_by_user": {
@@ -84,10 +84,13 @@
       },
       "processed_work_share_by_user": {
         "alice": 0.333,
-        "bob": 0.333,
+        "bob": 0.334,
         "carol": 0.333
       },
-      "offer_delay_p95": 0.00992,
+      "offer_delay_p95": 0.00509,
+      "admission_latency_p95": 0.85231,
+      "max_in_flight": 64,
+      "http_retries": 1,
       "policy": "fifo",
       "application_scenario": "literature_summary",
       "seed": 1,
@@ -101,109 +104,109 @@
         "bob",
         "carol"
       ],
-      "rollover_count": 2,
+      "rollover_count": 3,
       "rejected_api_429": 0,
       "concurrency_violations": [],
       "snapshot_file": "snapshots_sustained_fifo.csv",
-      "max_queue_len": 92.0,
-      "max_oldest_queued_age": 45.8,
+      "max_queue_len": 82.0,
+      "max_oldest_queued_age": 50.94,
       "processed_work_seconds_by_user": {
-        "alice": 34.114,
-        "bob": 34.132,
-        "carol": 34.123
+        "alice": 34.135,
+        "bob": 34.184,
+        "carol": 34.16
       },
       "during_overload_work_share_by_user": {
         "alice": 0.333,
-        "bob": 0.333,
+        "bob": 0.334,
         "carol": 0.333
       },
       "during_overload_running_total": 4,
       "during_overload_work_seconds_by_user": {
-        "alice": 33.856760631955694,
-        "bob": 33.881381678627804,
-        "carol": 33.86964792833896
+        "alice": 33.83933597034775,
+        "bob": 33.932083239778876,
+        "carol": 33.90711303439457
       },
       "scenario": "sustained",
-      "arrivals_monotonic": true,
-      "n": 120,
       "all_users_completed": true,
-      "work_share_max_delta": 0.0
+      "n": 120,
+      "arrivals_monotonic": true,
+      "work_share_max_delta": 0.001
     },
     "fair": {
       "overall": {
         "n": 120,
-        "wait_p50": 21.431780457496643,
-        "wait_p95": 42.959706938266756,
-        "max_wait": 45.157224893569946,
-        "complete_p50": 24.049053072929382,
-        "complete_p95": 44.67179203033447,
+        "wait_p50": 22.286309599876404,
+        "wait_p95": 44.518386650085446,
+        "max_wait": 46.95916700363159,
+        "complete_p50": 25.210641503334045,
+        "complete_p95": 46.49066982269287,
         "rejected": 0,
         "expired": 0,
         "cancelled": 0,
         "succeeded": 120,
         "completed": 120,
-        "throughput_per_s": 2.066980390587612
+        "throughput_per_s": 1.9742006197625948
       },
       "by_group": {
         "carol:long": {
           "n_wait": 20,
-          "wait_p50": 20.903892517089844,
-          "wait_p95": 39.678259670734406,
-          "wait_max": 43.10097098350525,
+          "wait_p50": 21.83534860610962,
+          "wait_p95": 42.14197398424149,
+          "wait_max": 44.70826506614685,
           "n_complete": 20,
-          "complete_p50": 23.625764966011047,
-          "complete_p95": 42.746558129787445,
-          "complete_max": 45.55274510383606
+          "complete_p50": 24.559683442115784,
+          "complete_p95": 44.97179583311081,
+          "complete_max": 47.15789294242859
         },
         "alice:long": {
           "n_wait": 20,
-          "wait_p50": 24.00382149219513,
-          "wait_p95": 39.39547853469849,
-          "wait_max": 41.15561079978943,
+          "wait_p50": 24.65987801551819,
+          "wait_p95": 40.0885891199112,
+          "wait_max": 41.60602688789368,
           "n_complete": 20,
-          "complete_p50": 26.828606963157654,
-          "complete_p95": 42.56050899028778,
-          "complete_max": 43.65764594078064
+          "complete_p50": 27.784359455108643,
+          "complete_p95": 44.13459197282791,
+          "complete_max": 44.60617208480835
         },
         "carol:short": {
           "n_wait": 20,
-          "wait_p50": 21.430217504501343,
-          "wait_p95": 40.913697957992554,
-          "wait_max": 42.95464110374451,
+          "wait_p50": 23.63889741897583,
+          "wait_p95": 42.4658168554306,
+          "wait_max": 44.46014904975891,
           "n_complete": 20,
-          "complete_p50": 23.954713106155396,
-          "complete_p95": 42.82655100822449,
-          "complete_max": 45.010695934295654
+          "complete_p50": 25.283493518829346,
+          "complete_p95": 43.60457929372787,
+          "complete_max": 46.31005001068115
         },
         "alice:short": {
           "n_wait": 20,
-          "wait_p50": 18.527286529541016,
-          "wait_p95": 43.82362643480301,
-          "wait_max": 45.157224893569946,
+          "wait_p50": 19.515883445739746,
+          "wait_p95": 45.096283888816835,
+          "wait_max": 46.75834584236145,
           "n_complete": 20,
-          "complete_p50": 20.003676891326904,
-          "complete_p95": 45.111486804485324,
-          "complete_max": 46.2571280002594
+          "complete_p50": 21.73707389831543,
+          "complete_p95": 46.525729024410246,
+          "complete_max": 47.85907697677612
         },
         "bob:short": {
           "n_wait": 20,
-          "wait_p50": 19.478001952171326,
-          "wait_p95": 38.25451360940934,
-          "wait_max": 43.05595779418945,
+          "wait_p50": 20.15735948085785,
+          "wait_p95": 40.89002610445023,
+          "wait_max": 45.26156687736511,
           "n_complete": 20,
-          "complete_p50": 21.00373649597168,
-          "complete_p95": 39.60726515054703,
-          "complete_max": 44.504536867141724
+          "complete_p50": 22.181365489959717,
+          "complete_p95": 42.86251969337464,
+          "complete_max": 47.660395860672
         },
         "bob:long": {
           "n_wait": 20,
-          "wait_p50": 24.798667073249817,
-          "wait_p95": 44.116048872470856,
-          "wait_max": 44.34862685203552,
+          "wait_p50": 26.409889578819275,
+          "wait_p95": 45.57929688692093,
+          "wait_max": 46.95916700363159,
           "n_complete": 20,
-          "complete_p50": 27.407726049423218,
-          "complete_p95": 46.46838544607162,
-          "complete_max": 46.74988102912903
+          "complete_p50": 29.358168959617615,
+          "complete_p95": 48.02430745363235,
+          "complete_max": 49.28517389297485
         }
       },
       "completed_job_share_by_user": {
@@ -214,9 +217,12 @@
       "processed_work_share_by_user": {
         "alice": 0.334,
         "bob": 0.333,
-        "carol": 0.333
+        "carol": 0.334
       },
-      "offer_delay_p95": 0.00908,
+      "offer_delay_p95": 0.00507,
+      "admission_latency_p95": 1.3661,
+      "max_in_flight": 64,
+      "http_retries": 0,
       "policy": "fair",
       "application_scenario": "literature_summary",
       "seed": 1,
@@ -234,28 +240,28 @@
       "rejected_api_429": 0,
       "concurrency_violations": [],
       "snapshot_file": "snapshots_sustained_fair.csv",
-      "max_queue_len": 92.0,
-      "max_oldest_queued_age": 44.85,
+      "max_queue_len": 90.0,
+      "max_oldest_queued_age": 46.53,
       "processed_work_seconds_by_user": {
-        "alice": 34.263,
-        "bob": 34.102,
-        "carol": 34.168
+        "alice": 34.157,
+        "bob": 34.072,
+        "carol": 34.149
       },
       "during_overload_work_share_by_user": {
-        "alice": 0.338,
-        "bob": 0.326,
-        "carol": 0.336
+        "alice": 0.339,
+        "bob": 0.323,
+        "carol": 0.338
       },
       "during_overload_running_total": 4,
       "during_overload_work_seconds_by_user": {
-        "alice": 34.07151537615573,
-        "bob": 32.844941046030726,
-        "carol": 33.91565469792113
+        "alice": 33.96295324678067,
+        "bob": 32.307274510734715,
+        "carol": 33.89558866492007
       },
       "scenario": "sustained",
-      "arrivals_monotonic": true,
-      "n": 120,
       "all_users_completed": true,
+      "n": 120,
+      "arrivals_monotonic": true,
       "work_share_max_delta": 0.001
     }
   }

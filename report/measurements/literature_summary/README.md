@@ -8,7 +8,7 @@ and SVG. Each simulation uses its own registry and scheduler.
 
 | File | Contents |
 | --- | --- |
-| `failures_results.json` | S0–S9 outcomes, physical attempt numbers by step, persisted completion time and publication counts. S5, S6 and S8 have separate restart timing and final records. |
+| `failures_results.json` | S0–S9 outcomes, physical attempt numbers by step, measured durations for finished attempts, persisted completion time and publication counts. S5 records the draft hashes before, during and after a worker outage. S5, S6 and S8 have separate restart timing and final records. |
 | `events_results.json` | E1–E8 outcomes, race timing, verification of approval correlation and deadline, delivery totals and raw latency samples in seconds. |
 | `load_results.json` | FIFO and round robin on each of seeds 1, 2 and 3. Each run names its two CSV files. |
 | `rejection_results.json` | HTTP 429 responses under a four-job admission limit. |
@@ -30,7 +30,10 @@ and SVG. Each simulation uses its own registry and scheduler.
    no execution timestamps. Use `started_iso − created_iso` for initial wait.
    `planned_s` and `offered_s` measure planned and actual request dispatch
    relative to the monotonic start clock. Subtract them to reproduce
-   `offer_delay_p95` in seconds. `admission_status` is the HTTP status.
+   `offer_delay_p95` in seconds. Use `answered_s − offered_s` for the latency
+   of a logical submission, including the time spent on any retries.
+   `http_attempts` counts its HTTP attempts. `admission_status` is the final
+   HTTP status. `max_in_flight` limits concurrent requests from the generator.
    `work_s` sums timed Activity execution, `attempts` counts completed attempts
    and `publications` counts unique publication records for the job.
 3. `snapshots_*.csv` samples seconds from run start, queued, running, waiting

@@ -1,18 +1,18 @@
 {
   "scenario": "literature_summary",
   "request": "Which approaches address cold start in recommender systems?",
-  "created_iso": "2026-12-17T21:40:51.295813+00:00",
+  "created_iso": "2026-12-18T07:14:35.484359+00:00",
   "provider": "deepseek",
   "model": "deepseek-chat",
   "state": "SUCCEEDED",
-  "publication": "job-ee98b96bee92491ab971b87434fa16f8",
+  "publication": "job-db107bb852d542a8b0f00db51e0f2a73",
   "publications": 1,
   "search": {
     "provider": "arxiv",
     "review_rounds": 0,
     "papers_reviewed": 3,
     "verdict": "ready",
-    "reason": "The three supplied papers directly address cold-start and related approaches, providing useful evidence for covering new-user/item cold start, continuous cold start, and minimal-initial-rating estimation. Coverage is limited to these supplied abstracts/texts; they do not provide a comprehensive survey of all recommender-system cold-start approaches.",
+    "reason": "The supplied three papers collectively cover several distinct cold-start approaches\u2014generated preferences/data completion, hybrid/content/context-based recommendation, and metadata-driven item representations\u2014along with the recurring Continuous Cold Start issue. Coverage is limited to these abstracts/texts and does not establish a comprehensive taxonomy.",
     "assessments": [
       {
         "authors": "Yuanbo Xu, Yongjian Yang, En Wang",
@@ -31,39 +31,39 @@
         "title": "The Continuous Cold Start Problem in e-Commerce Recommender Systems"
       },
       {
-        "authors": "Juraj Visnovsky, Ondrej Kassak, Michal Kompan, Maria Bielikova",
-        "id": "2106.00102v1",
+        "authors": "Walid Shalaby, Sejoon Oh, Amir Afsharinejad, Srijan Kumar, Xiquan Cui",
+        "id": "2209.11824v1",
         "retrieval_warning": "",
-        "source_url": "https://arxiv.org/pdf/2106.00102v1",
+        "source_url": "https://arxiv.org/pdf/2209.11824v1",
         "text_source": "arxiv_pdf",
-        "title": "The Cold-start Problem: Minimal Users' Activity Estimation"
+        "title": "M2TRec: Metadata-aware Multi-task Transformer for Large-scale and Cold-start free Session-based Recommendations"
       }
     ],
     "notes": [
       {
         "id": "2204.12651v1",
         "relevant": true,
-        "summary": "Abstract and available full text describe GS2-RS, a serendipity-oriented recommender framework intended to address cold start and the filter-bubble problem. It extracts users' interest and satisfaction preferences, uses conditional GANs to generate virtual or self-serendipity preferences from only the user-item rating matrix, and injects generated preferences/zero entries into the rating matrix as preprocessing for existing recommender models. The paper claims this relieves sparsity, including initialization for new users/items with few or no feedbacks, without auxiliary information. Evidence is abstract-only for the reported benchmark comparison and performance claims; the available text does not supply a complete numerical results table."
+        "summary": "Proposes GS2-RS, a serendipity-oriented framework for rating-based recommender systems. It extracts users\u2019 interest and satisfaction preferences, trains conditional generative adversarial networks to generate virtual preferences/self-neighbors, fuses them into self-serendipity preferences, and injects inferred zeros into the rating matrix to filter unlikely items and reduce sparsity. The authors claim this addresses both user/item cold start and filter bubbles without auxiliary information or changes to existing models, as a preprocessing step for existing recommenders. Evidence is primarily from the paper\u2019s abstract and methods; the supplied text reports benchmark experiments but the full results are not included."
       },
       {
         "id": "1508.01177v1",
         "relevant": true,
-        "summary": "This paper identifies classical cold-start approaches\u2014baselines for cold users, hybrid collaborative/content-based recommenders, rating elicitation, and social-network use\u2014and argues they mainly bridge new or rare users/items and assume users and items warm up and remain warm. It exposes Continuous Cold Start (CoCoS), where known users or items repeatedly become cold due to sparse activity, changing interests or item properties, multiple personas, or identity-matching failures. It discusses promising directions including context-aware recommendation, online intent prediction, content-based recommendation from limited signal, social recommendation, and dynamic models. The abstract and text are a conceptual industry-oriented analysis, not an empirical comparison of cold-start methods."
+        "summary": "Reviews classical cold-start strategies, including hybrid collaborative-filtering/content-based systems, baselines for cold users, eliciting ratings from new users, social-network information, and content-based approaches. It identifies the Continuous Cold Start (CoCoS) problem, where known users/items repeatedly become effectively cold because of infrequent activity, changing interests, multiple personas, or identity matching; item-side analogues include new/rare items, changed attributes, and niche audiences. The paper reports that standard hybrid strategies can fail under CoCoS. It discusses promising directions such as online intent prediction, social recommendations, and especially content- and context-aware recommendation, while noting limitations such as delayed intent inference and cold contexts; context-aware methods may not address item cold start."
       },
       {
-        "id": "2106.00102v1",
+        "id": "2209.11824v1",
         "relevant": true,
-        "summary": "This paper studies how many explicit item ratings a new user needs before being stably assigned to a cluster for recommendation. It applies K-means clustering and monitors cluster-assignment success and cluster quality on MovieLens and Jester. The paper reports that cold-start approaches commonly include rating elicitation and hybrid collaborative/content-based methods, while its own analysis finds exponential gains in assignment success up to a threshold and slower linear gains afterward. The available text notes dataset-specific thresholds and analyzes 100 users per dataset; it does not describe a deployed recommender system or show direct recommendation-accuracy improvements."
+        "summary": "Proposes M2TRec, an item-ID-free, metadata-aware multi-task Transformer for session-based recommendation. It learns item representations by transforming metadata such as title and category into embeddings rather than storing one embedding per item. New or unpopular items can be represented from shared attributes and related to previously seen items, enabling recommendations for cold-start and sparse items; multi-task prediction of next item, category, and subcategories is also used. The paper reports experiments on Diginetica and a large Home Depot dataset showing improved performance on sparse tail items compared with session-based baselines. It also targets scalability by avoiding a learned item-ID embedding matrix. Evidence is from the supplied abstract and paper text; some presented results are not fully included."
       }
     ],
     "search_budget_exhausted": false
   },
   "llm": {
     "calls": 3,
-    "prompt_tokens": 32656,
-    "completion_tokens": 1615,
-    "total_tokens": 34271,
-    "latency_seconds": 9.907,
+    "prompt_tokens": 33777,
+    "completion_tokens": 1746,
+    "total_tokens": 35523,
+    "latency_seconds": 14.323,
     "per_call": [
       {
         "provider": "deepseek",
@@ -71,26 +71,26 @@
         "model": "deepseek-chat",
         "authenticated": true,
         "prompt_tokens": 78,
-        "completion_tokens": 12,
-        "latency": 1.029
+        "completion_tokens": 11,
+        "latency": 1.611
       },
       {
         "provider": "deepseek",
         "base_url": "https://api.deepseek.com",
         "model": "deepseek-chat",
         "authenticated": true,
-        "prompt_tokens": 15987,
-        "completion_tokens": 564,
-        "latency": 3.645
+        "prompt_tokens": 16533,
+        "completion_tokens": 566,
+        "latency": 4.589
       },
       {
         "provider": "deepseek",
         "base_url": "https://api.deepseek.com",
         "model": "deepseek-chat",
         "authenticated": true,
-        "prompt_tokens": 16591,
-        "completion_tokens": 1039,
-        "latency": 5.233
+        "prompt_tokens": 17166,
+        "completion_tokens": 1169,
+        "latency": 8.123
       }
     ]
   },
@@ -99,11 +99,11 @@
     "real_output_confirmed": true,
     "mock_difference": true,
     "mock_signature": "# Related work (simulated)",
-    "approved_sha256": "ea7a034ca7440a4445b07bd52d00b55957a61d3fa973171ed73ae7d36f6b6427"
+    "approved_sha256": "528ce224b95adabc95f48544c6b1dd1651a17f96f9b7b1f3f1460329f10e7df6"
   },
-  "elapsed_seconds": 17.168,
-  "approval_to_terminal_seconds": 0.622,
-  "report_preview": "The supplied evidence identifies several approaches to cold start in recommender systems, but it is not an exhaustive survey. It covers classical new-user and new-item cold start, recurring or \u201ccontinuous\u201d cold start, generated-preference preprocessing, and estimation of the minimum number of initia",
+  "elapsed_seconds": 22.333,
+  "approval_to_terminal_seconds": 0.56,
+  "report_preview": "# Approaches to Cold Start in Recommender Systems\n\n## Scope and search limitations\n\nThis summary covers three supplied papers identified by the search; the search budget is not reported as exhausted. Coverage is therefore limited to these abstracts and texts and does not establish a comprehensive ta",
   "cost": null,
   "cost_reason": "The response includes token counts without a billed amount.",
   "report_path": "example_summary_recommendation.md"
