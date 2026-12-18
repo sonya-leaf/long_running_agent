@@ -1,7 +1,8 @@
 import json
 import re
 
-from .agent import LLMClient, MockLLM, TransientError, extract_json
+from . import TransientError
+from .llm import LLMClient, MockLLM, extract_json
 
 
 def _queries(value):

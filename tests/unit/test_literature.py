@@ -3,10 +3,14 @@ import dataclasses
 
 import pytest
 
-from src import models, workflows
-from src.agent import MockLLM, SearchTool, TransientError
-from src.api_server import CreateJobRequest
-from src.literature import execute
+from src import models
+from src.agent import TransientError
+from src.agent.literature import execute
+from src.agent.llm import MockLLM
+from src.agent.search import SearchTool
+from src.api.schemas import CreateJobRequest
+from src.orchestration.activities import search_step
+from src.orchestration.job import ResearchJobWorkflow
 
 
 def test_request_field():
@@ -16,14 +20,14 @@ def test_request_field():
 @pytest.mark.parametrize("follow_up", [False, True])
 def test_literature_pipeline_and_snapshot(monkeypatch, follow_up):
     async def run():
-        wf = workflows.ResearchJobWorkflow()
+        wf = ResearchJobWorkflow()
         wf.cfg = models.WorkflowConfig()
         wf.spec = models.JobSpec("j", "u", request="graph retrieval")
         llm = MockLLM(coverage_rate=float(follow_up))
         calls = []
 
         async def activity(fn, *args):
-            if fn is workflows.search_step:
+            if fn is search_step:
                 _, request, queries, _ = args
                 calls.append("search")
                 return await SearchTool().search(request, 1, 0, queries)
@@ -45,7 +49,7 @@ def test_literature_pipeline_and_snapshot(monkeypatch, follow_up):
         assert "graph retrieval" in wf.report
         assert wf.rw.verdict == ("limited" if follow_up else "ready")
         assert wf.steps_executed == len(calls)
-        restored = workflows.ResearchJobWorkflow()
+        restored = ResearchJobWorkflow()
         restored._restore_snapshot(dataclasses.asdict(wf._snapshot_obj()))
         assert restored.literature == wf.literature
         assert restored.report == wf.report
@@ -156,7 +160,8 @@ def test_summary_prompt_contains_exact_citation_allowlist():
 def test_partial_search_keeps_evidence_only_on_transient_error(monkeypatch, code):
     import httpx
 
-    from src.agent import ArxivSearchTool, PermanentError
+    from src.agent import PermanentError
+    from src.agent.search import ArxivSearchTool
 
     xml = """<feed xmlns="http://www.w3.org/2005/Atom">
       <entry><id>https://arxiv.org/abs/1234.56789v1</id><title>Paper</title></entry>

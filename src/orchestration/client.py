@@ -5,8 +5,9 @@ from temporalio.client import Client
 from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError, RPCStatusCode
 
-from . import models
-from .workflows import SchedulerWorkflow
+from src import models
+
+from .scheduler import SchedulerWorkflow
 
 
 class TemporalClient:
@@ -44,7 +45,7 @@ class TemporalClient:
         # Pass EVERY limit, retry/timeout setting and the task queue as durable
         # workflow input. The SchedulerWorkflow
         # must never read mutable environment/config at workflow time (determinism).
-        from .models import WorkflowConfig
+        from src.models import WorkflowConfig
 
         fresh = {
             "__scheduler_state": True,

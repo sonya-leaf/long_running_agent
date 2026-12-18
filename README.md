@@ -11,8 +11,7 @@ approved report under a unique ID.
 
 Use macOS or Linux with Make, Python 3.13 (tested with 3.13.5) and
 [Temporal CLI](https://docs.temporal.io/cli/setup-cli) on your PATH.
-On macOS, `brew install temporal` installs the CLI. The simulator needs
-no API key or Node installation.
+On macOS, `brew install temporal` installs the CLI. The simulator runs without an API key.
 
 ```sh
 python3 --version
@@ -130,10 +129,10 @@ flowchart LR
 
 | Concern | Durable owner and implementation |
 | --- | --- |
-| Progress | Temporal history stores commands, timers, Signals and completed Activity results. [Workflows](src/workflows.py) carry the phase, intermediate outputs, deadline, decision, event history and limits across continue-as-new. |
-| HTTP registration | [JobRegistry](src/registry.py) uses a local SQLite database in WAL mode. One transaction stores the job, its idempotency key and a pending submission. After a crash the API checks admission on startup and every two seconds, resubmitting the original ID if needed. A Signal acknowledgment or worker projection clears the pending row. |
-| Delivery | [FastAPI](src/api_server.py) commits the envelope and a pending delivery together before signaling. A background relay retries pending deliveries after startup and on a 1–5 s backoff. Signal delivery is at least once. |
-| Side effects | [ReportStore](src/agent.py) replaces a job-specific file atomically. The publication receiver commits one row per job-derived publication ID and returns it on replay. The guarantee covers that single logical registration. |
+| Progress | Temporal history stores commands, timers, Signals and completed Activity results. The [review](src/orchestration/job.py) and [scheduler](src/orchestration/scheduler.py) workflows carry the phase, intermediate outputs, deadline, decision, event history and limits across continue-as-new. |
+| HTTP registration | [JobRegistry](src/storage/registry.py) uses a local SQLite database in WAL mode. One transaction stores the job, its idempotency key and a pending submission. After a crash the API checks admission on startup and every two seconds, resubmitting the original ID if needed. A Signal acknowledgment or worker projection clears the pending row. |
+| Delivery | [FastAPI](src/api/server.py) commits the envelope and a pending delivery together before signaling. A background relay retries pending deliveries after startup and on a 1–5 s backoff. Signal delivery is at least once. |
+| Side effects | [ReportStore](src/agent/publication.py) replaces a job-specific file atomically. The publication receiver commits one row per job-derived publication ID and returns it on replay. The guarantee covers that single logical registration. |
 | Review access | SQLite stores a copy of the draft, correlation and evidence in the same transaction as the waiting state. If a live query fails, `status_source` is `snapshot` and the dashboard shows a read-only draft. Leaving the wait removes the temporary copy. Terminal projections preserve the final status and evidence. |
 | Observability | `structured.log` contains JSON lines for transitions, events and attempts. `correlated.log` records physical step starts before fault injection. Join on `job_id`, then inspect `step`, `attempt` and `event_id`. |
 
@@ -201,7 +200,7 @@ pages and 20,000 extracted characters, and each completion to 4,096 tokens.
 ## API
 
 Requests and responses use JSON except the Markdown download. [Input
-contracts](src/schemas.py) and [the Python client](src/api_client.py)
+contracts](src/api/schemas.py) and [the Python client](src/api/client.py)
 are the quickest references when extending the app.
 
 | Method and path | Behavior |
@@ -292,27 +291,6 @@ Nondefault seeds or a single policy write to `data/load/manual/`. Use
 `--output-dir` to choose another folder. A failed simulation leaves
 the previous batch in place.
 
-### Optional dashboard checks
-
-Use Node.js 22+ and the local simulator. Both tests verify the configured
-providers before submitting jobs. Run the server in a separate terminal with
-`.venv/bin/python -m src.dev --workspace uitests` to keep test jobs out of
-your usual workspace.
-
-```sh
-npm ci --prefix tests --ignore-scripts
-make test-dashboard
-make test-browser
-```
-
-The jsdom test covers a lost create response, a scheduler outage, three
-review decisions, search, safe Markdown rendering and publication fidelity.
-The browser test needs Google Chrome installed. Playwright starts a headless
-browser with a fresh profile, runs four reviews at widths from 320 to 1280 px,
-drops a response before reloading the tab and checks deadline ordering with
-two more drafts on an idle simulator. It saves screenshots in `data/screenshots/`. Both commands honor
-`HARNESS_API_PORT`. Neither needs desktop automation.
-
 ## Live adapters
 
 Use a private `.env` based on [the template](.env.example). Exported shell
@@ -379,9 +357,20 @@ for its database.
 
 ## Developer notes
 
-- Change orchestration in [workflows.py](src/workflows.py), side effects
-  in [activities.py](src/activities.py), and the evidence decisions in
-  [literature.py](src/literature.py). Run `make format` and `make check`.
+| Where to work | What lives there |
+| --- | --- |
+| [Agent](src/agent/) | [Review decisions](src/agent/literature.py), [model adapters](src/agent/llm.py), [search and PDF extraction](src/agent/search.py), [HTTP policy](src/agent/transport.py) and [publication](src/agent/publication.py). |
+| [API](src/api/) | [Endpoints and delivery retries](src/api/server.py), [request schemas](src/api/schemas.py) and the [HTTP client](src/api/client.py) used by the CLI and experiments. |
+| [Orchestration](src/orchestration/) | [One review](src/orchestration/job.py), [scheduling](src/orchestration/scheduler.py), [retry policy](src/orchestration/execution.py), [activities](src/orchestration/activities.py), [worker](src/orchestration/worker.py) and [Temporal client](src/orchestration/client.py). |
+| [Storage](src/storage/registry.py) | SQLite tables and transactions for job identities, the outbox, snapshots, activity history and publication. |
+| [Shared types](src/models.py) and [settings](src/config.py) | Workflow inputs and saved state, runtime defaults and environment overrides. |
+| [Tests](tests/) | [Unit tests](tests/unit/) run offline. [Integration tests](tests/integration/) use the isolated stack started by `make integration-suite`. |
+
+For a focused check, run `.venv/bin/python -m pytest -q tests/unit/test_scheduler.py`.
+With `make server` running, use
+`.venv/bin/python -m tests.run_integration_suite -k test_events`
+to check event delivery. Run `make format` and `make check` before committing.
+
 - [Static UI files](src/static/) are served directly by FastAPI. Refresh
   the page after editing them. There is no frontend build step.
 - If a service fails to start, check port conflicts and the workspace's

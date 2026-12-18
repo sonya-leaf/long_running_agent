@@ -25,4 +25,4 @@ RUN mkdir -p /app/data && chown -R app:app /app
 USER app
 
 EXPOSE 8000
-CMD ["python", "-m", "src.api_server"]
+CMD ["python", "-m", "src.api.server"]

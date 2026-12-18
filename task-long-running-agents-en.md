@@ -4,7 +4,7 @@
 
 You will build an agent execution environment that manages long-running tasks, recovers from failures, responds to external events, and controls workload.
 
-> **Implementation:** The environment is implemented with Temporal in `src/workflows.py` and `src/activities.py`, the HTTP/event layer in `src/api_server.py`, durable application state in `src/registry.py`, and workload control in `SchedulerWorkflow`. Recovery, events, and load are reproduced by `experiments/run_failures.py`, `run_events.py`, and `run_load.py`.
+> **Implementation:** The environment is implemented with Temporal in `src/orchestration/`, the HTTP/event layer in `src/api/server.py`, durable application state in `src/storage/registry.py`, and workload control in `SchedulerWorkflow`. Recovery, events, and load are reproduced by `experiments/run_failures.py`, `run_events.py`, and `run_load.py`.
 
 In this assignment, a **harness** is the infrastructure layer around an agent: state persistence, step execution, event delivery, retries, cancellation, scheduling, and observability. LLM response quality is not the primary focus of assessment.
 
@@ -22,23 +22,23 @@ You must choose **one** implementation option. System behavior requirements and 
 | **Temporal** | Temporal Server, workers, Workflows, and Activities; an external result store if needed. | You must orchestrate the process in a Workflow and place LLM and tool calls in Activities. You can use external Signals or Updates, durable timers, and retry policies. You must ensure Workflow determinism and idempotent Activity side effects. |
 | **Your choice** | Another workflow engine, a task queue, or a custom event-driven runtime. | You must justify your choice and explain how you provide durable state, redelivery, recovery, and workload control. |
 
-> **Implementation (selected Temporal row):** `ResearchJobWorkflow` and `SchedulerWorkflow` in `src/workflows.py` orchestrate jobs. LLM, search, report-save, publication, and status operations are Activities in `src/activities.py`. `ResearchJobWorkflow.submit_event` receives Signals; `_await_approval` and `_remaining` use durable waits/timers; `_retry_policy` defines retry behavior. Runtime settings are captured in durable `WorkflowConfig` input, and continue-as-new state is snapshotted/restored. `JobRegistry.publish` makes publication idempotent with a unique `publication_id`.
+> **Implementation (selected Temporal row):** `ResearchJobWorkflow` and `SchedulerWorkflow` in `src/orchestration/job.py` and `src/orchestration/scheduler.py` orchestrate jobs. LLM, search, report-save, publication, and status operations are Activities in `src/orchestration/activities.py`. `ResearchJobWorkflow.submit_event` receives Signals; `_await_approval` and `_remaining` use durable waits/timers; `src/orchestration/execution.py` defines retry behavior. Runtime settings are captured in durable `WorkflowConfig` input, and continue-as-new state is snapshotted/restored. `JobRegistry.publish` makes publication idempotent with a unique `publication_id`.
 
 You can use FastStream as the foundation for broker interaction, but it is not a ready-made replacement for a durable workflow engine. You must separately design state persistence and process resumption. For any stack, you must pin dependency versions and document message delivery settings.
 
-> **Implementation:** Exact Python dependency versions are pinned in `requirements.txt` and `pyproject.toml`; Python and Temporal image versions are pinned in `Dockerfile` and `docker-compose.yml`. At-least-once Signal delivery, the SQLite outbox, retries, confirmation, and deduplication are documented in `README.md` and implemented by `JobRegistry.register_event`, `api_server._relay_once`, and `ResearchJobWorkflow.submit_event`.
+> **Implementation:** Exact Python dependency versions are pinned in `requirements.txt` and `pyproject.toml`; Python and Temporal image versions are pinned in `Dockerfile` and `docker-compose.yml`. At-least-once Signal delivery, the SQLite outbox, retries, confirmation, and deduplication are documented in `README.md` and implemented by `JobRegistry.register_event`, `src.api.server._relay_once`, and `ResearchJobWorkflow.submit_event`.
 
 ## Application Scenario
 
 You must implement an agent that prepares a report from a collection of documents. You may choose another scenario with an equivalent lifecycle.
 
-> **Implementation:** The agent prepares an arXiv related-work report. `src/literature.py` implements planning, evidence review, outlining, and summary generation; `ArxivSearchTool` retrieves papers and bounded PDF text; the Markdown report is saved and published.
+> **Implementation:** The agent prepares an arXiv related-work report. `src/agent/literature.py` implements planning, evidence review, outlining, and summary generation; `ArxivSearchTool` retrieves papers and bounded PDF text; the Markdown report is saved and published.
 
 Your process can follow this sequence:
 
 1. Accept a job and register its identifier.
 
-   > **Implementation:** `POST /jobs` in `src/api_server.py:create_job` constructs a `JobSpec`, registers it through `JobRegistry.create_or_get`, and submits it to `SchedulerWorkflow`.
+   > **Implementation:** `POST /jobs` in `src/api/server.py:create_job` constructs a `JobSpec`, registers it through `JobRegistry.create_or_get`, and submits it to `SchedulerWorkflow`.
 
 2. Retrieve documents through a tool and extract the required information.
 
@@ -46,7 +46,7 @@ Your process can follow this sequence:
 
 3. Generate a draft report using an LLM.
 
-   > **Implementation:** `literature_step` delegates to `src/literature.py:execute`; planning, review, outline, and summary operations use `MockLLM` or `OpenAILLM`.
+   > **Implementation:** `literature_step` delegates to `src/agent/literature.py:execute`; planning, review, outline, and summary operations use `MockLLM` or `OpenAILLM`.
 
 4. Request human approval or wait for an external event when necessary.
 
@@ -58,7 +58,7 @@ Your process can follow this sequence:
 
 You must include at least one step at which the agent chooses its next action: calling a tool, requesting approval, or completing the task. You must bound the number of steps and resource consumption.
 
-> **Implementation:** The LLM evidence-review operation in `src/literature.py:execute` chooses whether to request a narrower follow-up search or proceed to outline/summary. `ResearchJobWorkflow._literature_main` follows that choice. `MAX_STEPS`, `max_loop_iterations`, review-round/query limits, deadlines, Activity attempts, retrieval/PDF limits, and LLM output-token caps bound resource use.
+> **Implementation:** The LLM evidence-review operation in `src/agent/literature.py:execute` chooses whether to request a narrower follow-up search or proceed to outline/summary. `ResearchJobWorkflow._literature_main` follows that choice. `MAX_STEPS`, `max_loop_iterations`, review-round/query limits, deadlines, Activity attempts, retrieval/PDF limits, and LLM output-token caps bound resource use.
 
 You must demonstrate at least one run with a real LLM, either local or available through an API. For load experiments and reproducible failure scenarios, you may use deterministic LLM and tool simulators with configurable delays and errors. You must report real-model and simulated results separately.
 
@@ -68,7 +68,7 @@ You must demonstrate at least one run with a real LLM, either local or available
 
 - You must assign each job a `job_id`, a user identifier `tenant_id`, a creation time, and a deadline. You must set priorities and limits explicitly or through documented defaults.
 
-  > **Implementation:** `JobSpec` in `src/models.py` contains these fields. `CreateJobRequest` and `api_server.create_job` validate/build them; `WorkflowConfig` captures limits. Priority is explicitly restricted to `0`; defaults are documented in `README.md` and `src/config.py`.
+  > **Implementation:** `JobSpec` in `src/models.py` contains these fields. `CreateJobRequest` and `src.api.server.create_job` validate/build them; `WorkflowConfig` captures limits. Priority is explicitly restricted to `0`; defaults are documented in `README.md` and `src/config.py`.
 
 - You must ensure that job state and completed step results survive worker restarts.
 
@@ -80,11 +80,11 @@ You must demonstrate at least one run with a real LLM, either local or available
 
 - You must prevent a repeated creation request with the same idempotency key from creating a second logical job.
 
-  > **Implementation:** SQLite has a unique idempotency key, and `JobRegistry.create_or_get` is transactional. `api_server._payload_matches` returns the existing job for identical replay and HTTP 409 for changed payload. Sequential and concurrent integration tests cover both cases.
+  > **Implementation:** SQLite has a unique idempotency key, and `JobRegistry.create_or_get` is transactional. `src.api.server._payload_matches` returns the existing job for identical replay and HTTP 409 for changed payload. Sequential and concurrent integration tests cover both cases.
 
 - You must expose operations for job creation, status retrieval, external event submission, and cancellation. You may use an HTTP API or a CLI; a graphical interface is not required.
 
-  > **Implementation:** `src/api_server.py` exposes `POST /jobs`, `GET /jobs/{job_id}`, `POST /jobs/{job_id}/events`, and `POST /jobs/{job_id}/cancel`. `src/api_client.py` and `README.md` provide clients/examples.
+  > **Implementation:** `src/api/server.py` exposes `POST /jobs`, `GET /jobs/{job_id}`, `POST /jobs/{job_id}/events`, and `POST /jobs/{job_id}/cancel`. `src/api/client.py` and `README.md` provide clients/examples.
 
 - You must provide logs that correlate the job, step, attempt, and event. You must not commit secrets or API keys to the repository.
 
@@ -96,7 +96,7 @@ You must demonstrate at least one run with a real LLM, either local or available
 
 You must implement multi-step processing with persisted progress, bounded retries, and idempotent side effects.
 
-> **Implementation:** `ResearchJobWorkflow` persists phases/results in Temporal, `_exec/_retry_policy` bounds retries, and `JobRegistry.publish` transactionally deduplicates the externally visible publication effect.
+> **Implementation:** `ResearchJobWorkflow` persists phases/results in Temporal, `run_activity` bounds retries, and `JobRegistry.publish` transactionally deduplicates the externally visible publication effect.
 
 1. You must divide the process into steps and define which results are persisted between them.
 
@@ -104,7 +104,7 @@ You must implement multi-step processing with persisted progress, bounded retrie
 
 2. You must configure timeouts, the maximum number of attempts, and delays between retries. You must distinguish transient errors from permanent errors.
 
-   > **Implementation:** `_exec` applies start-to-close and heartbeat timeouts; `_retry_policy` configures three attempts, exponential backoff, and a maximum interval. `TransientError`, `PermanentError`, and `classify_http_error` classify transport/408/429/5xx as transient and other 4xx as permanent. Unit tests cover this.
+   > **Implementation:** `run_activity` applies start-to-close and heartbeat timeouts and configures three attempts by default with bounded exponential backoff. `TransientError`, `PermanentError`, and `classify_http_error` classify transport/408/429/5xx as transient and other 4xx as permanent. Unit tests cover this.
 
 3. You must implement a test external operation with an observable side effect, such as registering a report publication. You must ensure that the receiving service supports an idempotency key or an equivalent deduplication mechanism.
 
@@ -189,7 +189,7 @@ You must implement:
 
 - Job cancellation while queued, running, or waiting for an event.
 
-  > **Implementation:** `api_server.cancel_job` submits a cancel event and signals `SchedulerWorkflow.cancel_queued`; `_check_boundary` stops new work at safe boundaries. Integration tests cover all three states.
+  > **Implementation:** `src.api.server.cancel_job` submits a cancel event and signals `SchedulerWorkflow.cancel_queued`; `_check_boundary` stops new work at safe boundaries. Integration tests cover all three states.
 
 - A rule for resolving races between approval, cancellation, deadline expiry, and step completion.
 
@@ -328,7 +328,7 @@ You must submit:
 
 4. Automated checks for key guarantees: idempotency, recovery, terminal states, cancellation, and concurrency limits.
 
-   > **Implementation:** Unit, literature, and integration tests cover idempotency, outbox recovery, terminal states, cancellation/races, deadlines, admission, rollovers, fairness, and concurrency. `tests/run_integration_suite.py` boots an isolated stack and verifies cleanup.
+   > **Implementation:** Tests in `tests/unit/` and `tests/integration/` cover idempotency, outbox recovery, terminal states, cancellation/races, deadlines, admission, rollovers, fairness, and concurrency. `tests/run_integration_suite.py` boots an isolated stack and verifies cleanup.
 
 5. A report containing environment details, raw measurements, tables or charts, and an explanation of the results.
 

@@ -7,9 +7,9 @@ from contextlib import ExitStack, contextmanager
 from datetime import datetime
 
 from src import runner
-from src.api_client import HarnessClient
+from src.api.client import HarnessClient
 from src.config import ROOT
-from src.registry import JobRegistry, count_publications
+from src.storage.registry import JobRegistry, count_publications
 
 from .report_gen import MEASUREMENTS
 

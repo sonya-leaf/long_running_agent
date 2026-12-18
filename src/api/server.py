@@ -15,10 +15,11 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config, metrics, models
-from .registry import JobRegistry
+from src import config, metrics, models
+from src.orchestration.client import TemporalClient
+from src.storage.registry import JobRegistry
+
 from .schemas import CreateJobRequest, EventRequest
-from .temporal_client import TemporalClient
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +68,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Research Agent Harness", lifespan=lifespan)
 
 
-STATIC_DIR = Path(__file__).with_name("static")
+STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 

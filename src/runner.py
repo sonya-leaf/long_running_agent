@@ -72,7 +72,7 @@ def start_api(env: dict, port: int | None = None) -> Proc:
         raise RuntimeError(f"Port {port} is busy. Set HARNESS_API_PORT to a free port.")
     data = Path(env["HARNESS_DATA_DIR"])
     env = {**env, "HARNESS_API_PORT": str(port), "HARNESS_API_HOST": "127.0.0.1"}
-    return Proc("src.api_server", env, data / "api.log").wait_ready(listening)
+    return Proc("src.api.server", env, data / "api.log").wait_ready(listening)
 
 
 def start_worker(env: dict) -> Proc:
@@ -80,7 +80,9 @@ def start_worker(env: dict) -> Proc:
     ready = Path(env.get("WORKER_READY_FILE", data / "worker.ready"))
     ready.unlink(missing_ok=True)
     env = {**env, "WORKER_READY_FILE": str(ready)}
-    return Proc("src.worker", env, data / "worker.log").wait_ready(ready.is_file)
+    return Proc("src.orchestration.worker", env, data / "worker.log").wait_ready(
+        ready.is_file
+    )
 
 
 async def _connect() -> Client:

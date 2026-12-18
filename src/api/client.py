@@ -4,7 +4,7 @@ import uuid
 
 import httpx
 
-from .models import CLOSED_STATES
+from src.models import CLOSED_STATES
 
 
 def _json(r):

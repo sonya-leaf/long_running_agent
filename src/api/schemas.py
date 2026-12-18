@@ -5,7 +5,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from . import models
+from src import models
 
 
 class CreateJobRequest(BaseModel):

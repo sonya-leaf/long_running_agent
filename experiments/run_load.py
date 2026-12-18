@@ -14,9 +14,9 @@ from tempfile import TemporaryDirectory
 
 from src import metrics as met
 from src import runner
-from src.api_client import HarnessClient
+from src.api.client import HarnessClient
 from src.models import CLOSED_STATES
-from src.registry import read_work_totals
+from src.storage.registry import read_work_totals
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data" / "load"

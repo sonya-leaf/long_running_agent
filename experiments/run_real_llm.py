@@ -10,10 +10,10 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from src import config, runner
-from src.api_client import HarnessClient
+from src.api.client import HarnessClient
 from src.config import ROOT
 from src.models import CLOSED_STATES
-from src.registry import count_publications
+from src.storage.registry import count_publications
 
 from .report_gen import MEASUREMENTS
 from .validate_results import validate_real_model

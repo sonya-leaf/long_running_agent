@@ -51,7 +51,7 @@ def main():
                 sys.executable,
                 "-m",
                 "pytest",
-                "tests/test_integration.py",
+                "tests/integration",
                 "-q",
                 "-vv",
                 *sys.argv[1:],

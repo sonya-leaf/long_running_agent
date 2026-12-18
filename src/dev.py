@@ -12,7 +12,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from . import runner
-from .api_client import HarnessClient
+from .api.client import HarnessClient
 from .config import ROOT
 
 

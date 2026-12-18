@@ -5,8 +5,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from .config import REGISTRY_DB
-from .models import CLOSED_STATES, JobState
+from src.config import REGISTRY_DB
+from src.models import CLOSED_STATES, JobState
 
 
 class JobRegistry:

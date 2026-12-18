@@ -7,8 +7,13 @@ from typing import Optional
 
 from temporalio import activity
 
-from . import agent, metrics, models
-from .registry import JobRegistry
+from src import metrics, models
+from src.agent import PermanentError, TransientError
+from src.agent.literature import execute
+from src.agent.llm import LLMClient, MockLLM, build_llm
+from src.agent.publication import PublicationService, ReportStore
+from src.agent.search import build_search_tool
+from src.storage.registry import JobRegistry
 
 
 def _seed(request: str) -> int:
@@ -44,9 +49,9 @@ class Activities:
         self.permanent_step = permanent_step
         self.sync_pause_step = sync_pause_step
         self.sync_pause_file = sync_pause_file
-        self.search = agent.build_search_tool()
-        self.report_store = agent.ReportStore()
-        self.publication = agent.PublicationService(
+        self.search = build_search_tool()
+        self.report_store = ReportStore()
+        self.publication = PublicationService(
             store=registry, simulate_lost_ack=simulate_lost_ack
         )
         self._fail_counts: dict = {}
@@ -64,18 +69,18 @@ class Activities:
 
     def _maybe_fail(self, step: str) -> None:
         if self.permanent_step == step:
-            raise agent.PermanentError(f"permanent error injected on step '{step}'")
+            raise PermanentError(f"permanent error injected on step '{step}'")
         n = self.transient_plan.get(step, 0)
         if n > 0:
             count = self._fail_counts.get(step, 0)
             if count < n:
                 self._fail_counts[step] = count + 1
-                raise agent.TransientError(
+                raise TransientError(
                     f"transient error {count + 1}/{n} injected on step '{step}'"
                 )
 
-    def _llm(self) -> agent.LLMClient | agent.MockLLM:
-        return agent.build_llm(coverage_rate=self.coverage_rate)
+    def _llm(self) -> LLMClient | MockLLM:
+        return build_llm(coverage_rate=self.coverage_rate)
 
     @asynccontextmanager
     async def _attempt(self, step: str, job_id: str, tenant_id: str):
@@ -196,8 +201,6 @@ async def record_status(
 async def literature_step(
     spec: models.JobSpec, operation: str, data: dict, delay: float
 ):
-    from .literature import execute
-
     a = _get_a()
     spec = models.as_obj(spec, models.JobSpec)
     async with a._attempt(operation, spec.job_id, spec.tenant_id):

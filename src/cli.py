@@ -9,7 +9,7 @@ import uuid
 
 import httpx
 
-from .api_client import HarnessClient
+from .api.client import HarnessClient
 from .models import CLOSED_STATES, REJECTED_STATE
 
 

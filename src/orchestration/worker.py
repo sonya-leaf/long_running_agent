@@ -6,8 +6,12 @@ import time
 from temporalio.client import Client
 from temporalio.worker import Worker
 
-from . import activities, config, workflows
-from .registry import JobRegistry
+from src import config
+from src.storage.registry import JobRegistry
+
+from . import activities
+from .job import ResearchJobWorkflow
+from .scheduler import SchedulerWorkflow
 
 logging.basicConfig(level=logging.INFO)
 
@@ -39,7 +43,7 @@ async def main() -> None:
     worker = Worker(
         client,
         task_queue=cfg.temporal.task_queue,
-        workflows=[workflows.ResearchJobWorkflow, workflows.SchedulerWorkflow],
+        workflows=[ResearchJobWorkflow, SchedulerWorkflow],
         activities=[
             activities.literature_step,
             activities.search_step,

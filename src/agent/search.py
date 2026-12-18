@@ -1,69 +1,19 @@
+"""Collect reproducible fixtures or live arXiv evidence."""
+
 import asyncio
 import hashlib
 import io
 import math
 import random
 import re
-import ssl
-import time
-from pathlib import Path
-from tempfile import NamedTemporaryFile
-from typing import Protocol
 
-from . import models
-from .config import DATA_DIR, SETTINGS
+import httpx
 
+from src import models
+from src.config import SETTINGS
 
-class TransientError(Exception):
-    pass
-
-
-class PermanentError(Exception):
-    pass
-
-
-# HTTP statuses that are reliably transient (rate limiting) and must be retried.
-_TRANSIENT_HTTP_STATUSES = {408, 429}
-
-
-def classify_http_error(exc: Exception) -> type:
-    """Classify a real-API error as retryable or permanent.
-
-    Network/transport failures (timeouts, connection errors,
-    DNS), HTTP 408/429 (rate limits) and any 5xx are TRANSIENT and retried; any other
-    4xx (400/401/403/404/...) is PERMANENT and never retried. The returned type is
-    TransientError or PermanentError; the workflow retry policy treats PermanentError
-    as non-retryable, so a permanent 4xx exhausts exactly once."""
-    import httpx
-
-    if isinstance(exc, httpx.HTTPStatusError):
-        code = exc.response.status_code
-        if code in _TRANSIENT_HTTP_STATUSES or 500 <= code < 600:
-            return TransientError
-        return PermanentError
-    if isinstance(exc, httpx.TransportError):
-        return TransientError
-    # Unknown/unexpected error: treat as transient so a transient glitch is retried;
-    # if it is actually permanent, retries exhaust and the job fails cleanly.
-    return TransientError
-
-
-def _tls_verification() -> bool | ssl.SSLContext:
-    """Opt into pre-3.13 certificate profile rules for a trusted legacy CA."""
-    if not SETTINGS.legacy_ca_compatibility:
-        return True
-    context = ssl.create_default_context()
-    context.verify_flags &= ~ssl.VERIFY_X509_STRICT
-    return context
-
-
-class LLMClient(Protocol):
-    async def _chat(self, system: str, user: str) -> str: ...
-
-
-class MockLLM:
-    def __init__(self, coverage_rate: float = 0.0):
-        self._coverage_rate = coverage_rate
+from . import PermanentError
+from .transport import classify_http_error, tls_verification
 
 
 class SearchTool:
@@ -115,19 +65,15 @@ class ArxivSearchTool:
         self._rate_lock = asyncio.Lock()
 
     async def _get(self, url, params=None):
-        import httpx
-
         async with httpx.AsyncClient(
-            timeout=30.0, follow_redirects=True, verify=_tls_verification()
+            timeout=30.0, follow_redirects=True, verify=tls_verification()
         ) as client:
             return await client.get(url, params=params)
 
     async def _pdf_bytes(self, url: str) -> bytes:
-        import httpx
-
         limit = 16 * 1024 * 1024
         async with httpx.AsyncClient(
-            timeout=30.0, follow_redirects=True, verify=_tls_verification()
+            timeout=30.0, follow_redirects=True, verify=tls_verification()
         ) as client:
             async with client.stream("GET", url) as response:
                 response.raise_for_status()
@@ -311,137 +257,3 @@ def build_search_tool():
     if SETTINGS.search_provider == "arxiv":
         return ArxivSearchTool(max_results=SETTINGS.arxiv_max_results)
     return SearchTool()
-
-
-class ReportStore:
-    def __init__(self, base: Path = DATA_DIR / "reports"):
-        self.base = base
-        self.base.mkdir(parents=True, exist_ok=True)
-
-    def save(self, job_id: str, content: str) -> str:
-        path = self.base / f"{job_id}.md"
-        # A retry cannot expose half-written Markdown to another reader.
-        with NamedTemporaryFile(
-            dir=self.base, mode="w", encoding="utf-8", delete=False
-        ) as tmp:
-            tmp.write(content)
-        Path(tmp.name).replace(path)
-        return str(path)
-
-
-class PublicationService:
-    def __init__(self, store=None, simulate_lost_ack: bool = False):
-        # store: a durable store with .publish(publication_id, content, created_at)
-        # enforcing UNIQUE(publication_id) (e.g. src.registry.JobRegistry).
-        self._store = store
-        self._simulate_lost_ack = simulate_lost_ack
-
-    async def publish(self, publication_id: str, content: str, delay: float) -> dict:
-        await asyncio.sleep(delay)
-        if self._store is None:
-            raise PermanentError("publication store not configured")
-        rec = self._store.publish(publication_id, content, time.time())
-        # Simulate "the ack was lost": raise transient only on the attempt that
-        # actually committed (rec["duplicate"] == False). A retry sees the
-        # durable duplicate and succeeds without re-raising.
-        if self._simulate_lost_ack and not rec["duplicate"]:
-            raise TransientError(
-                "publication committed but acknowledgment lost (simulated)"
-            )
-        return {
-            "publication_id": publication_id,
-            "duplicate": rec["duplicate"],
-            "created_at": rec["created_at"],
-        }
-
-
-class OpenAILLM:
-    def __init__(
-        self, model: str = "deepseek-chat", base_url: str = "https://api.deepseek.com"
-    ):
-        self.model = model
-        self._base = base_url.rstrip("/")
-        self._key = SETTINGS.llm_api_key
-        if not self._key:
-            raise PermanentError("no LLM API key set (LLM_API_KEY in .env)")
-
-    async def _post(self, url, headers, json):
-        import httpx
-
-        async with httpx.AsyncClient(
-            timeout=120.0, verify=_tls_verification()
-        ) as client:
-            return await client.post(url, headers=headers, json=json)
-
-    async def _chat(self, system: str, user: str) -> str:
-        t0 = time.perf_counter()
-        try:
-            r = await self._post(
-                f"{self._base}/chat/completions",
-                headers={"Authorization": f"Bearer {self._key}"},
-                json={
-                    "model": self.model,
-                    "max_tokens": 4096,
-                    "messages": [
-                        {"role": "system", "content": system},
-                        {"role": "user", "content": user},
-                    ],
-                },
-            )
-            r.raise_for_status()
-        except Exception as e:
-            # Network errors, 408/429, and 5xx are retried; other 4xx are permanent.
-            raise classify_http_error(e)(f"llm api error: {e}") from e
-        data = r.json()
-        latency = time.perf_counter() - t0
-        usage = data.get("usage") or {}
-        prompt_tokens = usage.get("prompt_tokens", 0)
-        completion_tokens = usage.get("completion_tokens", 0)
-        self._log_call(
-            self.model, self._base, prompt_tokens, completion_tokens, latency
-        )
-        return data["choices"][0]["message"]["content"]
-
-    @staticmethod
-    def _log_call(
-        model: str,
-        base_url: str,
-        prompt_tokens: int,
-        completion_tokens: int,
-        latency: float,
-    ) -> None:
-        # Per-call evidence for the real-model experiment.
-        import json
-
-        try:
-            DATA_DIR.mkdir(parents=True, exist_ok=True)
-            with open(DATA_DIR / "llm_stats.jsonl", "a", encoding="utf-8") as f:
-                f.write(
-                    json.dumps(
-                        {
-                            "provider": "deepseek",
-                            "base_url": base_url,
-                            "model": model,
-                            "authenticated": True,
-                            "prompt_tokens": prompt_tokens,
-                            "completion_tokens": completion_tokens,
-                            "latency": round(latency, 3),
-                        }
-                    )
-                    + "\n"
-                )
-        except Exception:
-            pass
-
-
-def extract_json(text: str) -> str:
-    start, end = text.find("{"), text.rfind("}")
-    if start != -1 and end != -1 and end > start:
-        return text[start : end + 1]
-    return text
-
-
-def build_llm(coverage_rate: float = 0.0) -> OpenAILLM | MockLLM:
-    if SETTINGS.llm_provider == "deepseek":
-        return OpenAILLM(model=SETTINGS.llm_model, base_url=SETTINGS.llm_base_url)
-    return MockLLM(coverage_rate=coverage_rate)

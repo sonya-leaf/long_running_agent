@@ -9,7 +9,7 @@ DOCKER_EXPERIMENTS := $(addprefix docker-,$(EXPERIMENTS))
 # Experiments share the selected port and update one set of measurement files.
 .NOTPARALLEL:
 .PHONY: help setup dev demo server worker api test test-unit test-integration \
-  integration-suite test-dashboard test-browser lint format check clean $(EXPERIMENTS) \
+  integration-suite lint format check clean $(EXPERIMENTS) \
   exp-real-llm report-gen exp-validate report docker-config docker-build \
   docker-up docker-down docker-reset docker-logs docker-ps docker-temporal \
   docker-test docker-integration docker-exp-validate docker-report-gen \
@@ -44,10 +44,10 @@ server:
 	temporal server start-dev --ip 127.0.0.1 --port 7233 --ui-port 8233 --db-filename ./data/temporal-dev.db
 
 worker:
-	$(PY) -m src.worker
+	$(PY) -m src.orchestration.worker
 
 api:
-	$(PY) -m src.api_server
+	$(PY) -m src.api.server
 
 lint:
 	$(RUFF) check $(SOURCES)
@@ -58,13 +58,7 @@ format:
 	$(RUFF) check --fix $(SOURCES)
 
 test-unit:
-	$(PY) -m pytest -q --ignore=tests/test_integration.py
-
-test-dashboard:
-	node tests/dashboard.cjs
-
-test-browser:
-	node tests/browser.cjs
+	$(PY) -m pytest -q tests/unit
 
 test-integration: integration-suite
 
@@ -106,7 +100,7 @@ docker-build docker-up docker-down docker-reset docker-logs docker-ps docker-tem
 	$(STACK) $(@:docker-%=%)
 
 docker-test: docker-build
-	$(STACK) test -q --ignore=tests/test_integration.py
+	$(STACK) test -q tests/unit
 
 docker-integration: docker-build docker-temporal
 	$(STACK) exp tests.run_integration_suite

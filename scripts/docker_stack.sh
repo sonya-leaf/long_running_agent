@@ -78,10 +78,10 @@ plain_up() {
     start_temporal
     docker run -d --name "$API_NAME" --network "$NET" --network-alias api \
         --restart unless-stopped -p 127.0.0.1:8000:8000 -v "$DATA_VOL":/app/data \
-        "${app_env[@]}" "$IMAGE" python -m src.api_server >/dev/null
+        "${app_env[@]}" "$IMAGE" python -m src.api.server >/dev/null
     docker run -d --name "$WORKER_NAME" --network "$NET" --network-alias worker \
         --restart unless-stopped -v "$DATA_VOL":/app/data \
-        "${app_env[@]}" -e LLM_API_KEY "$IMAGE" python -m src.worker >/dev/null
+        "${app_env[@]}" -e LLM_API_KEY "$IMAGE" python -m src.orchestration.worker >/dev/null
     echo "stack up: API http://127.0.0.1:8000  Temporal UI http://127.0.0.1:8233"
 }
 

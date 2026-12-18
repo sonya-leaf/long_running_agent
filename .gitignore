@@ -39,7 +39,6 @@ data/
 
 .env.*
 !.env.example
-node_modules/
 
 # Unfinished experiment batches
 report/measurements/**/.staging-*/
