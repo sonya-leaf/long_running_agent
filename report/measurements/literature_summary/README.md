@@ -2,13 +2,15 @@
 
 [Report](../../REPORT.md) · [Run instructions](../../../README.md#test-and-reproduce)
 
-The tracked files are sufficient for offline validation. Run `make exp-validate`
-from the repository root. `make report-gen` regenerates the Markdown tables
-and SVG. Each simulation uses its own registry and scheduler.
+After [building the image](../../../README.md#quickstart), run
+`docker compose run --rm checks` from the repository root to verify the
+tracked files offline. `python -m experiments.report_gen` rebuilds the
+Markdown tables and SVG from the recorded measurements.
 
 | File | Contents |
 | --- | --- |
 | `failures_results.json` | S0–S9 outcomes, physical attempt numbers by step, measured durations for finished attempts, persisted completion time and publication counts. S5 records the draft hashes before, during and after a worker outage. S5, S6 and S8 have separate restart timing and final records. |
+| `controls_results.json` | Uninterrupted S6 and S8 controls with matched step durations, planning pauses and attempt histories. |
 | `events_results.json` | E1–E8 outcomes, race timing, verification of approval correlation and deadline, delivery totals and raw latency samples in seconds. |
 | `load_results.json` | FIFO and round robin on each of seeds 1, 2 and 3. Each run names its two CSV files. |
 | `rejection_results.json` | HTTP 429 responses under a four-job admission limit. |
@@ -54,3 +56,13 @@ client time to **exit approval waiting**. The client also records observed
 cancellation and confirmation in SQLite. Samples and percentiles are rounded
 independently to milliseconds. The first approval scenario contributes an
 additional client observation.
+
+The [event measurements](events_results.json) pair each `cancel_receipt_latency.all[i]` with
+`cancel_to_last_activity_latency.all[i]` for the same job. Both intervals
+start at HTTP receipt. The latter ends when the final agent Activity
+finishes, or is zero if work already stopped. Subtract the paired samples
+to measure the remaining delay before the status change. Compute percentiles
+on those differences to preserve the pairing. Each `cancellation_samples`
+record contains the job ID and epoch timestamps in seconds for HTTP receipt,
+the last finished Activity and the cancellation transition. The validator
+reconstructs both distributions from these timestamps.

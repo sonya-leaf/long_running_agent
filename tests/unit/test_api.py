@@ -1,12 +1,32 @@
+import asyncio
+from unittest.mock import AsyncMock, Mock
+
 import pytest
 from pydantic import ValidationError
 
 from src.api.schemas import CreateJobRequest, EventRequest
-from src.api.server import _merge_status
+from src.api.server import _await_admission, _merge_status
+
+
+@pytest.mark.parametrize(
+    ("projected", "decision"),
+    [("RUNNING", "admitted"), ("WAITING_EVENT", "admitted"), ("REJECTED", "rejected")],
+)
+def test_admission_during_scheduler_query_outage(projected, decision):
+    scheduler = AsyncMock()
+
+    scheduler.get_admission.side_effect = ["pending", "pending"]
+    registry = Mock()
+
+    registry.get.side_effect = [{"status": "QUEUED"}, {"status": projected}]
+
+    assert asyncio.run(_await_admission(scheduler, registry, "job")) == decision
+    assert scheduler.get_admission.await_count == 2
 
 
 def test_swagger_request_examples_match_readme():
     create = CreateJobRequest.model_json_schema()["example"]
+
     assert create == {
         "tenant_id": "alice",
         "idempotency_key": "review-1",
@@ -15,6 +35,7 @@ def test_swagger_request_examples_match_readme():
     }
 
     event = EventRequest.model_json_schema()["example"]
+
     assert event == {
         "event_id": "approve-1",
         "event_type": "approval",
@@ -26,9 +47,6 @@ def test_swagger_request_examples_match_readme():
 
 
 def test_api_status_merges_registry_timestamps():
-    """GET /jobs/{id} returns the authoritative workflow state plus the registry's
-    observed creation/start/completion timestamps and job identity."""
-
     status = {
         "job_id": "j1",
         "state": "RUNNING",
@@ -46,7 +64,9 @@ def test_api_status_merges_registry_timestamps():
         "job_class": "short",
         "priority": 0,
     }
+
     merged = _merge_status(status, row)
+
     assert merged["state"] == "RUNNING"
     assert merged["created_iso"] == "2026-01-01T00:00:00+00:00"
     assert merged["started_iso"] == "2026-01-01T00:00:01+00:00"

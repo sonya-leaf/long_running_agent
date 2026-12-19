@@ -12,21 +12,24 @@ STRUCTURED_LOG = DATA_DIR / "structured.log"
 
 def correlate(job_id: str, step: str, attempt: int, event_id: str, detail: str) -> None:
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+
     line = (
         f"{time.time():.3f}\tjob={job_id}\tstep={step}\tattempt={attempt}"
         f"\tevent={event_id}\t{detail}\n"
     )
+
     with open(LOG_FILE, "a", encoding="utf-8") as f:
         f.write(line)
 
 
 def structured_log(**fields) -> None:
-    """Append one structured JSON-lines record. Fields typically include job_id,
-    tenant_id, step, attempt, event_id, approval_id, state_before, state_after and
-    run_id; unknown/none fields are kept so every record is self-describing."""
+    """Append one JSON record per line."""
+
     rec = {"t": time.time()}
+
     rec.update({k: v for k, v in fields.items() if v is not None})
     STRUCTURED_LOG.parent.mkdir(parents=True, exist_ok=True)
+
     with open(STRUCTURED_LOG, "a", encoding="utf-8") as f:
         f.write(json.dumps(rec, default=str) + "\n")
 
@@ -34,24 +37,31 @@ def structured_log(**fields) -> None:
 def pct(data, p: float):
     if not data:
         return None
+
     s = sorted(data)
+
     k = (len(s) - 1) * p
+
     f = int(k)
+
     c = f + 1 if f + 1 < len(s) else f
+
     return s[f] + (s[c] - s[f]) * (k - f)
 
 
 def _seconds(iso: str) -> float | None:
     if not iso:
         return None
+
     try:
         return datetime.fromisoformat(iso).timestamp()
+
     except (ValueError, TypeError):
         return None
 
 
 def compute_metrics(jobs: list[dict], work_by_user: dict | None = None) -> dict:
-    by_key = {}  # (tenant, class) -> {"wait": [...], "done": [...]}
+    by_key = {}
     all_wait, all_complete = [], []
     outcomes = Counter()
     work_share = Counter()
@@ -62,32 +72,42 @@ def compute_metrics(jobs: list[dict], work_by_user: dict | None = None) -> dict:
         started = _seconds(j.get("started_iso"))
         completed = _seconds(j.get("completed_iso"))
         key = (j.get("tenant_id"), j.get("job_class"))
+
         by_key.setdefault(key, {"wait": [], "complete": []})
+
         if created is not None and started is not None:
             w = started - created
+
             by_key[key]["wait"].append(w)
             all_wait.append(w)
+
         if completed is not None and created is not None:
             c = completed - created
+
             by_key[key]["complete"].append(c)
             all_complete.append(c)
             created_times.append(created)
             completed_times.append(completed)
+
         status = j.get("status")
+
         outcomes[status] += 1
+
         if status in TERMINAL_STATES:
             work_share[j.get("tenant_id")] += 1
 
-    # Throughput over the real observation window: from the earliest job created
-    # (experiment start) to the last completion.
     throughput = None
+
     if completed_times:
         window = max(completed_times) - min(created_times + completed_times)
+
         window = max(window, 1e-6)
+
         throughput = len(completed_times) / window
 
     def bucket(key):
         w = by_key.get(key, {"wait": [], "complete": []})
+
         return {
             "n_wait": len(w["wait"]),
             "wait_p50": pct(w["wait"], 0.5),
@@ -100,13 +120,15 @@ def compute_metrics(jobs: list[dict], work_by_user: dict | None = None) -> dict:
         }
 
     total_completed = work_share.total()
+
     completed_share = {u: round(c / total_completed, 3) for u, c in work_share.items()}
 
-    # processed_work_share_by_user: normalized actual activity execution time
-    # (work units / total work), independent of how many jobs each tenant ran.
+    # Resource share uses execution time across all attempts.
     processed_share = None
+
     if work_by_user:
         total_work = sum(v["work_seconds"] for v in work_by_user.values()) or 1.0
+
         processed_share = {
             u: round(v["work_seconds"] / total_work, 3)
             for u, v in sorted(work_by_user.items())
@@ -134,18 +156,23 @@ def compute_metrics(jobs: list[dict], work_by_user: dict | None = None) -> dict:
 
 
 def summarize_attempts(step_attempts: dict) -> dict:
-    """Given step -> list of physical activity attempt numbers, summarize repeated
-    computations and duplicate side-effect attempts."""
-    logical = {k for k, v in step_attempts.items() if v}
+    """A fresh search round starts at attempt one, even for the same operation."""
+
     total = sum(len(v) for v in step_attempts.values())
-    extra_calls = sum(max(0, len(v) - 1) for v in step_attempts.values())
-    repeated = {k: len(v) for k, v in step_attempts.items() if len(v) > 1}
+    retries = {
+        step: sum(attempt > 1 for attempt in attempts)
+        for step, attempts in step_attempts.items()
+    }
+
+    extra_calls = sum(retries.values())
+
     return {
         "physical_calls": total,
-        "logical_steps": len(logical),
-        "extra_calls": extra_calls,  # repeated LLM/tool calls due to retries/recovery
-        # step -> attempt count (duplicate side-effect attempts)
-        "repeated_steps": repeated,
+        "logical_steps": total - extra_calls,
+        "extra_calls": extra_calls,
+        "repeated_steps": {
+            step: len(step_attempts[step]) for step, count in retries.items() if count
+        },
     }
 
 
@@ -153,10 +180,12 @@ def event_metrics(
     events: list[dict], redeliveries: int = 0, terminal_mutations: int = 0
 ) -> dict:
     by_outcome = {}
+
     for e in events:
         o = e.get("outcome") or "unknown"
+
         by_outcome[o] = by_outcome.get(o, 0) + 1
-    # Redeliveries and deduplicated events are separate metrics.
+
     deduplicated_events = by_outcome.get("deduplicated", 0)
     late = by_outcome.get("late_approval", 0) + by_outcome.get(
         "ignored_decision_fixed", 0
@@ -164,7 +193,6 @@ def event_metrics(
     invalid = by_outcome.get("invalid_state_queued", 0) + by_outcome.get(
         "not_delivered", 0
     )
-    # Events after termination are counted but cannot mutate terminal state.
     terminal_events = by_outcome.get("ignored_terminal", 0)
     delivered = (
         by_outcome.get("delivered", 0)
@@ -174,17 +202,17 @@ def event_metrics(
         + by_outcome.get("cancelled", 0)
         + by_outcome.get("logged", 0)
     )
+
     return {
         "total": len(events),
         "by_outcome": by_outcome,
         "delivered": delivered,
         "duplicate": deduplicated_events,
-        "deduplicated_events": deduplicated_events,  # workflow-level dedup count
+        "deduplicated_events": deduplicated_events,
         "late": late,
         "invalid": invalid,
         "terminal_events": terminal_events,
         "cancelled_while_queued": by_outcome.get("cancelled_while_queued", 0),
-        "redeliveries": redeliveries,  # delivery-log redeliveries (attempt > 1)
-        # Terminal-state changes beyond the single legitimate transition.
+        "redeliveries": redeliveries,
         "terminal_mutations": terminal_mutations,
     }

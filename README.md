@@ -7,104 +7,92 @@ approved report under a unique ID.
 
 [Evaluation and charts](report/REPORT.md) · [Raw measurements](report/measurements/literature_summary/) · [Published example](report/measurements/literature_summary/example_summary.md) · [Assignment](task-long-running-agents-en.md)
 
-## Run locally
+| Requirement | Reproduction | Evidence |
+| --- | --- | --- |
+| Recovery and publication deduplication | [Interrupt a worker or lose an acknowledgment](experiments/run_failures.py) | [10 scenarios and attempt counts](report/REPORT.md#recovery-and-idempotency) |
+| Events and cancellation | [Race decisions, deadlines and completions](experiments/run_events.py) | [Event outcomes and latencies](report/REPORT.md#external-events) |
+| Admission and fair scheduling | [Replay identical arrival streams](experiments/run_load.py) | [FIFO and round robin across three seeds](report/REPORT.md#scheduling-under-a-burst) |
+| Live model | [Run an isolated review](experiments/run_real_llm.py) | [DeepSeek usage and step history](report/measurements/literature_summary/real_llm_results.json) |
+| Reproducibility | [Recompute the reported metrics](experiments/validate_results.py) | [Environment](report/REPORT.md#environment-and-method) and [design decisions](report/REPORT.md#six-design-answers) |
 
-Use macOS or Linux with Make, Python 3.13 (tested with 3.13.5) and
-[Temporal CLI](https://docs.temporal.io/cli/setup-cli) on your PATH.
-On macOS, `brew install temporal` installs the CLI. The simulator runs without an API key.
+## QuickStart
 
-```sh
-python3 --version
-temporal --version
-make setup
-make dev
-```
+### 1. Prepare a clean checkout
 
-Open [Fieldnotes](http://127.0.0.1:8000) in a browser. In VS Code you can
-also paste the same URL into **Simple Browser: Show**. Use **Use example
-question** → **Start review**. When the draft appears, read it and choose
-**Approve & publish**. Download the Markdown file. Start a second review
-to try **Reject draft** or **Cancel job**. The counters above the list show
-when approval releases a slot. The URL fragment keeps the job selected on reload.
-
-- Press **Ctrl+Enter** or **⌘+Enter** in the question field to submit.
-  The tab keeps an unfinished form and its request key in session storage.
-  Reload and resubmit unchanged after a lost response. An edit creates a
-  fresh key. **Clear form** or a successful submission clears the saved form.
-  With storage disabled the form only survives while the page is open.
-- **Next draft** opens another waiting job with the earliest deadline.
-  The countdown uses the browser clock. Temporal enforces the deadline.
-  Press **/** to search when focus is outside a form field.
-- Switch between **Markdown** and **Preview**. Open **Sources and evidence**
-  to see why papers were included and whether the agent used PDF excerpts
-  or abstracts. Follow arXiv citations to inspect the original papers.
-- **Copy** copies the exact Markdown. If clipboard access is blocked, the
-  page selects the Markdown for manual copying.
-- Use **Job activity** for timestamps, time per attempt and event deliveries.
-  Bars compare each duration with the longest of the displayed attempts.
-  Search by question, tenant or job ID. Combine search with the status filter.
-- **Reuse question** fills in the original question, tenant and class for a
-  new submission. Review the default deadline before submitting.
-- A declined draft appears as **Draft rejected** with API state `FAILED`.
-  **Over capacity** means `REJECTED` at admission, before execution.
-
-| Local service | Where to look |
-| --- | --- |
-| Dashboard | [127.0.0.1:8000](http://127.0.0.1:8000/) |
-| API explorer | [Swagger UI](http://127.0.0.1:8000/docs) |
-| Workflow histories | [Temporal UI](http://127.0.0.1:8233/) |
-| Temporal gRPC | `127.0.0.1:7233` |
-
-Ctrl+C stops all three services. Restart `make dev` to reopen the same
-workspace in `data/dev/`. The launcher forces mock adapters even with a
-configured `.env`. For busy ports, use
-`.venv/bin/python -m src.dev --port 8010 --temporal-port 7240`. The Temporal
-UI uses the chosen Temporal port plus 1000. Add `--workspace sandbox` to
-use a separate persistent directory at `data/workspace-sandbox/`.
-
-### Try it from a terminal
-
-Stop `make dev` first. Each command runs one simulated review, checks its
-final state and shuts down the stack. The demo has its own files in `data/demo/`.
+Install Docker Desktop or Docker Engine with Compose v2 and start the
+engine in Linux container mode. Open a terminal in the cloned directory
+containing `docker-compose.yml`. Keep ports 8000, 7233 and 8233 available.
+The first build needs internet access to download images and Python packages.
+The default review uses simulated papers and model responses. No API key,
+local Python installation or `.env` file is required.
 
 ```sh
-make demo
-make demo DECISION=reject
-make demo DECISION=cancel
+docker compose version
+docker compose config --quiet
 ```
 
-### Use the terminal client with a running API
-
-Keep `make dev` running in one terminal. The client in [src/cli.py](src/cli.py)
-uses loopback and reads `HARNESS_API_PORT`, defaulting to 8000. In another
-terminal, run the following commands at the project root.
+### 2. Build and start the services
 
 ```sh
-job=$(.venv/bin/python -m src.cli submit "How is citation quality evaluated?" --key demo-1)
-.venv/bin/python -m src.cli status "$job" --wait 60
-.venv/bin/python -m src.cli report "$job"
+docker compose up -d --build --wait
+docker compose ps
+docker compose exec api python -m src.cli load
 ```
 
-Read the draft. To publish it, copy the approval ID from `status` into
-the command below. Substitute `reject` for `approve` to decline the draft.
-An event acknowledgment may precede completion. Check the final state.
+Expect a running worker, a healthy API and a healthy Temporal server.
+On a fresh workspace, `active_total` is zero and both providers are `mock`.
+If startup fails, inspect `docker compose logs --tail 100 api worker temporal`.
+
+### 3. Publish your first review
+
+1. Open [Fieldnotes](http://127.0.0.1:8000/) and select **Use example question**.
+2. Keep the default tenant, job class and deadline. Select **Start review**.
+3. When the job shows **Awaiting approval**, inspect the draft and its
+   sources. **Job activity** shows the duration of each attempt.
+4. Select **Approve & publish**. Wait for **Published** and download the
+   Markdown file. The report stays local.
+5. Select **New review** to try **Reject draft** or **Cancel job**.
+   Find a job by ID in [Temporal UI](http://127.0.0.1:8233/) to inspect
+   the workflow history.
+
+### 4. Try a worker restart
+
+Use a workspace with no other active jobs. Start a review and wait for
+**Awaiting approval**. Run `docker compose stop worker`, then reload the
+dashboard. SQLite should serve the same draft in read-only mode. Run
+`docker compose start worker` and approve before the original deadline.
+The same job should finish with one publication. The [automated recovery
+scenarios](#test-and-reproduce) also interrupt work during an Activity.
+
+### 5. Stop or resume
+
+`docker compose down` stops the services and preserves the named volumes.
+Run `docker compose up -d --build --wait` to resume or apply code changes.
+
+For a **destructive reset**, first finish any active reviews and experiments.
+`docker compose --profile tools down --volumes` removes the project's
+Temporal history, job registry and local publications. The next startup
+creates empty volumes. The command leaves the private `.env` file, the
+submitted report and host-side experiment files in place.
+
+## Terminal client
+
+The [CLI](src/cli.py) runs inside the API container. Submit a review, then
+replace `JOB_ID` with the printed ID and `APPROVAL_ID` with the value from
+`status`. Use a fresh request key for each new review.
 
 ```sh
-.venv/bin/python -m src.cli approve "$job" "<approval-id>" --event-id decision-demo-1
-.venv/bin/python -m src.cli status "$job" --wait 60
-.venv/bin/python -m src.cli activity "$job"
+docker compose exec api python -m src.cli submit "How is citation quality evaluated?" --key example-1
+docker compose exec api python -m src.cli status JOB_ID --wait 60
+docker compose exec api python -m src.cli report JOB_ID
+docker compose exec api python -m src.cli approve JOB_ID APPROVAL_ID --event-id decision-1
+docker compose exec api python -m src.cli status JOB_ID --wait 60
+docker compose exec api python -m src.cli activity JOB_ID
 ```
 
-- `submit` prints just the job ID for shell scripts. Repeating the same key
-  returns the original job. Choose fresh keys for a second review.
-- `status --wait` polls until human input is needed or the job closes.
-  The wait limit is local to the client and does not cancel the job.
-- `.venv/bin/python -m src.cli cancel "$job"` requests cancellation.
-- `.venv/bin/python -m src.cli --json list` lists jobs, newest first.
-  `--json` and `--port` go before the command. See `--help` for all options.
-- Redirect the output of `report` to save Markdown. Errors go to stderr
-  and return a nonzero exit code. For a lost response, reuse the printed
-  key or event ID with the original arguments.
+Use `reject` in place of `approve` to decline the draft, or `cancel JOB_ID`
+to stop a job. If a response is lost, retry with the same arguments and ID.
+The [API explorer](http://127.0.0.1:8000/docs) exposes the HTTP operations.
 
 ## Architecture and guarantees
 
@@ -131,20 +119,22 @@ flowchart LR
 | --- | --- |
 | Progress | Temporal history stores commands, timers, Signals and completed Activity results. The [review](src/orchestration/job.py) and [scheduler](src/orchestration/scheduler.py) workflows carry the phase, intermediate outputs, deadline, decision, event history and limits across continue-as-new. |
 | HTTP registration | [JobRegistry](src/storage/registry.py) uses a local SQLite database in WAL mode. One transaction stores the job, its idempotency key and a pending submission. After a crash the API checks admission on startup and every two seconds, resubmitting the original ID if needed. A Signal acknowledgment or worker projection clears the pending row. |
-| Delivery | [FastAPI](src/api/server.py) commits the envelope and a pending delivery together before signaling. A background relay retries pending deliveries after startup and on a 1–5 s backoff. Signal delivery is at least once. |
-| Side effects | [ReportStore](src/agent/publication.py) replaces a job-specific file atomically. The publication receiver commits one row per job-derived publication ID and returns it on replay. The guarantee covers that single logical registration. |
+| Delivery | [FastAPI](src/api/server.py) commits the envelope and pending delivery together. If an active workflow is temporarily unavailable, the event stays pending. A relay retries on startup and with 1–5 s backoff. Temporal can accept a Signal before the workflow processes it. |
+| Side effects | [ReportStore](src/agent/publication.py) replaces a job-specific file atomically. The receiver registers one publication per job ID. An identical retry returns the original timestamp. Reusing the ID with different content fails permanently. |
 | Review access | SQLite stores a copy of the draft, correlation and evidence in the same transaction as the waiting state. If a live query fails, `status_source` is `snapshot` and the dashboard shows a read-only draft. Leaving the wait removes the temporary copy. Terminal projections preserve the final status and evidence. |
-| Observability | `structured.log` contains JSON lines for transitions, events and attempts. `correlated.log` records physical step starts before fault injection. Join on `job_id`, then inspect `step`, `attempt` and `event_id`. |
+| Observability | `structured.log` records transitions, events and Activity starts and finishes. Join on `job_id`, then use `run_id`, `activity_id` and `attempt` to distinguish retries from follow-up searches. Trace event deliveries by `event_id`. `correlated.log` captures step starts before fault injection. |
 
 ### Workflow
 
-1. Plan queries from the request and retrieve papers. The live tool reads
+1. Plan one query from the request and retrieve papers. The live tool reads
    arXiv abstracts and bounded PDF text when available.
-2. Review evidence. The model can ask for narrower searches or move on.
+2. Review evidence. The model can propose distinct follow-up queries or move on.
    A depleted budget produces a limited-evidence review. The workflow retains
    queries, papers, per-paper notes and the reason for the decision.
-3. Build an outline and draft. A live summary must cite retrieved IDs. The
-   full draft is available for human review.
+3. Build an outline and draft. The live summary must cite every included
+   paper by ID. The application adds reference URLs and evidence labels
+   from retrieval metadata. Human review is essential for judging whether
+   each claim follows from the cited evidence.
 4. Save the approved text and publish it locally. A rejected draft ends in
    `FAILED` with an explicit reason.
 
@@ -161,9 +151,11 @@ outcomes. `REJECTED` is a final admission decision before execution.
   and its retry policy can finish first. A late draft cannot launch another
   step after cancellation. A saved file may remain if publication never starts.
 - Temporal history orders concurrent signals and completions. The first valid
-  decision fixes the approval. Cancellation can still stop the job before
-  publication. Once publication starts, success wins over a later cancellation
-  or deadline. There is no automatic compensation for a committed publication.
+  decision fixes the approval. Once the workflow receives cancellation,
+  further approval attempts leave the decision unchanged. Cancellation
+  can still stop the job before publication. Once publication starts,
+  success wins over a later cancellation or deadline. There is no automatic
+  compensation for a committed publication.
 
 ### Resource control and fairness
 
@@ -190,6 +182,8 @@ before this change retain the former ID ordering to keep replay stable.
 There is one priority, `0`. A long segment can delay a short job. Round
 robin limits displacement when a tenant is eligible. It cannot provide a
 fixed waiting-time bound under overload. Jobs beyond capacity receive HTTP 429.
+The API also limits concurrent admission checks to eight. Clients can wait
+for an admission check before the scheduler sees their jobs.
 
 Transport errors, HTTP 408, 429 and 5xx are retryable. Other 4xx responses
 are permanent. Activity heartbeats share the attempt timeout. A lost
@@ -214,12 +208,8 @@ are the quickest references when extending the app.
 | `POST /jobs/{job_id}/cancel` | Convenience cancellation with a generated event ID. |
 | `GET /load` | Read scheduler counters, tenant usage, capacity and adapter names. |
 
-With `make dev` running, submit a job from a second shell.
-
-```sh
-curl -sS http://127.0.0.1:8000/jobs -H 'Content-Type: application/json' \
-  -d '{"tenant_id":"alice","idempotency_key":"example-1","request":"How is RAG evaluated?","job_class":"short","deadline_seconds":600}'
-```
+Submit a job using the [API explorer](http://127.0.0.1:8000/docs) or the
+[terminal client](#terminal-client).
 
 A new admission returns 202. The same key and payload return 200 with the
 original ID, even after completion. A changed payload returns 409. On 503,
@@ -254,129 +244,110 @@ Read the approval ID from a waiting job before sending this example.
 
 ## Test and reproduce
 
-```sh
-make check          # Ruff, offline tests and validation of the committed evidence
-make server         # Keep this terminal running for integration and experiments
-```
-
-In a second terminal, with the API port free, choose the checks you need.
+Build the image using [QuickStart](#quickstart). Run commands sequentially
+from the repository root. Tests and simulations use mock providers.
 
 ```sh
-make integration-suite
-make exp-failures
-make exp-events
-make exp-load
-make exp-reject
-make exp-contention
-make exp-sustained
-make exp-sustained-fairness
-make report-gen exp-validate
+docker compose run --rm checks
+docker compose run --rm runner
 ```
 
-`make test` combines offline and integration tests. `make report` reruns all
-seven simulated experiment targets, regenerates the tables and chart, and
-validates them. Allow tens of minutes on a laptop. Simulations replace the
-tracked measurements. Review the diff and the interpretation after a new run.
-`make report-gen` only rebuilds the presentation. `make exp-validate` checks
-individual CSV rows, limits, outcomes, distributions and generated content.
+`checks` runs Ruff, the unit tests and offline validation of the submitted
+[measurements](report/measurements/) with a read-only report mount.
+`runner` starts the integration suite in its own API and worker processes
+with a fresh SQLite registry and a unique Temporal task queue. Compose
+starts `test-temporal` for these commands. This headless dev server keeps
+state in memory and has no published ports. The dashboard continues using
+its own persistent server. Keep the test server running while testing
+worker restarts. To discard test histories afterwards, run
+`docker compose --profile tools rm -s -f test-temporal`.
 
-Each integration or experiment runner starts its own API and worker with
-a unique task queue, scheduler and registry. A different API port can be
-selected with `HARNESS_API_PORT=9000 make integration-suite`. Override
-`TEMPORAL_HOST` for a separate server. Run experiments sequentially.
-A plain `pytest` skips the live suite to protect the open workspace.
-For a smaller exploratory run, use
-`.venv/bin/python -m experiments.run_load --policy fair --seeds 7`.
-Nondefault seeds or a single policy write to `data/load/manual/`. Use
-`--output-dir` to choose another folder. A failed simulation leaves
-the previous batch in place.
+The integration suite checks for unfinished workflows during teardown.
+To run a subset, use
+`docker compose run --rm runner tests.run_integration_suite -k test_events`.
 
-## Live adapters
-
-Use a private `.env` based on [the template](.env.example). Exported shell
-variables take precedence. Leave credentials out of Git. A live run sends
-queries to arXiv and evidence to the configured model endpoint and can
-incur charges.
-
-For one reference review, start `make server`, provide `LLM_API_KEY` and
-run `make exp-real-llm` in another terminal. It starts an isolated API on
-port 8001 and asks how researchers evaluate retrieval-augmented generation.
-Set `LITERATURE_REQUEST` to change the question. The job allows two searches
-with up to three papers each and two attempts per step.
-
-The runner approves the draft automatically, checks that the saved file and
-published copy match it, and verifies a single registration. A successful
-run replaces the [example](report/measurements/literature_summary/example_summary.md)
-and [measurements](report/measurements/literature_summary/real_llm_results.json),
-then regenerates and validates the report. The console prints the path to
-the private run logs. Use `make exp-validate` to repeat the checks offline.
-
-If a trusted organization-specific CA lacks an Authority Key Identifier,
-Python 3.13 may reject the certificate profile. Prefer updating the CA.
-For compatible legacy chains, `HARNESS_LEGACY_CA=1 make exp-real-llm`
-uses the earlier certificate profile rules for outbound requests. The
-configured trust store and hostname checks remain in use. The setting is
-off by default.
-
-For interactive live reviews set `HARNESS_FORCE_MOCK=0`,
-`LLM_PROVIDER=deepseek` and `SEARCH_PROVIDER=arxiv` in `.env`.
-Start `make server`, `make worker` and `make api` in separate terminals.
-This split stack uses `data/`. Budget time for retrieval and model calls,
-for example `ACTIVITY_START_TO_CLOSE=180`. The scheduler captures limits
-when created. Use a new `SCHEDULER_WORKFLOW_ID` and `TEMPORAL_TASK_QUEUE`
-for an independent configuration after draining previous work.
-
-## Docker on another machine
-
-Use a Linux container engine and recent Docker Compose v2. The image
-contains the Python app, dashboard, tests and experiment runners. Compose
-starts Temporal with file-backed history and shares the application volume
-between the API and worker. Published ports are bound to loopback.
+### Recovery, events and admission
 
 ```sh
-make docker-config
-HARNESS_FORCE_MOCK=1 make docker-up
-make docker-ps
-make docker-test
-make docker-integration
-make docker-exp-validate
-make docker-down
+docker compose run --rm runner experiments.run_failures
+docker compose run --rm runner experiments.run_events
+docker compose run --rm runner experiments.run_load --reject
+docker compose run --rm runner experiments.validate_results --smoke
 ```
 
-Visit the same local dashboard after `docker-up`. `make docker-logs` follows
-the services. `make docker-report` reruns simulations with a bind mount
-for `report/` and scratch files in `data/docker/`. `make docker-down`
-retains both named volumes. **`make docker-reset` deletes both volumes.**
+The first command kills and restarts workers and simulates a lost publication
+acknowledgment. It also runs two uninterrupted controls with the same step
+delays as the restart trials. The second delivers duplicate and late events and races
+approval against cancellation and deadlines. It waits for a step to start
+before cancelling each latency sample. In `events_results.json`,
+`cancel_to_last_activity_latency` measures the time from HTTP receipt until
+the last agent step finishes. `cancel_receipt_latency` measures the time
+until SQLite records `CANCELLED`. The validator pairs these observations
+and checks that no step outlives the terminal transition.
 
-[The launcher](scripts/docker_stack.sh) also supports plain Docker when
-Compose is absent. Skip `docker-config` in that case and export settings
-in the shell. Only the worker receives `LLM_API_KEY`. The Temporal image
-uses the [CLI image tags](https://hub.docker.com/r/temporalio/temporal/tags)
-and the [image's home directory](https://raw.githubusercontent.com/temporalio/cli/main/Dockerfile)
-for its database.
+The third command offers 40 jobs with an admission limit of four. The last
+command checks all three outputs and the integration suite's cleanup
+record. Run the integration suite first.
 
-## Developer notes
+The runner writes to `data/docker/report/measurements/literature_summary/`.
+A repeated experiment replaces its own files in that directory. The submitted
+report and interactive workspace keep their original data.
 
-| Where to work | What lives there |
-| --- | --- |
-| [Agent](src/agent/) | [Review decisions](src/agent/literature.py), [model adapters](src/agent/llm.py), [search and PDF extraction](src/agent/search.py), [HTTP policy](src/agent/transport.py) and [publication](src/agent/publication.py). |
-| [API](src/api/) | [Endpoints and delivery retries](src/api/server.py), [request schemas](src/api/schemas.py) and the [HTTP client](src/api/client.py) used by the CLI and experiments. |
-| [Orchestration](src/orchestration/) | [One review](src/orchestration/job.py), [scheduling](src/orchestration/scheduler.py), [retry policy](src/orchestration/execution.py), [activities](src/orchestration/activities.py), [worker](src/orchestration/worker.py) and [Temporal client](src/orchestration/client.py). |
-| [Storage](src/storage/registry.py) | SQLite tables and transactions for job identities, the outbox, snapshots, activity history and publication. |
-| [Shared types](src/models.py) and [settings](src/config.py) | Workflow inputs and saved state, runtime defaults and environment overrides. |
-| [Tests](tests/) | [Unit tests](tests/unit/) run offline. [Integration tests](tests/integration/) use the isolated stack started by `make integration-suite`. |
+### Fair scheduling and FIFO
 
-For a focused check, run `.venv/bin/python -m pytest -q tests/unit/test_scheduler.py`.
-With `make server` running, use
-`.venv/bin/python -m tests.run_integration_suite -k test_events`
-to check event delivery. Run `make format` and `make check` before committing.
+```sh
+docker compose run --rm runner experiments.run_load --both --seeds 1,2,3
+docker compose run --rm runner experiments.run_load --contention
+docker compose run --rm runner experiments.run_load --sustained
+docker compose run --rm runner experiments.run_load --sustained-fairness
+```
 
-- [Static UI files](src/static/) are served directly by FastAPI. Refresh
-  the page after editing them. There is no frontend build step.
-- If a service fails to start, check port conflicts and the workspace's
-  `temporal.log`, `api.log` and `worker.log`. Keep the matching Temporal
-  database, registry and reports together. `make clean` only removes caches.
-- This is a single-host teaching system. The tenant field controls scheduling.
-  It provides no authentication or access control. Use a trusted local machine.
-  High availability, migration of arbitrary old workflow histories and
-  deployment to an untrusted network are outside the demonstrated guarantees.
+The first comparison submits 1,200 jobs across six runs. Both policies
+receive the same seeded arrivals and resource limits. The remaining
+commands compare simultaneous arrivals, sustained overload and an
+imbalanced tenant mix. See [the report](report/REPORT.md#scheduling-under-a-burst)
+for the workload, sample counts and results.
+
+To update the submitted tables intentionally, review the new JSON and CSV
+files and copy the complete batches into
+`report/measurements/literature_summary/`. From the repository root,
+`python -m experiments.report_gen` rebuilds the tables and chart with
+the Python standard library. Revisit the interpretation and run
+`docker compose run --rm checks` to verify the result.
+
+## Live DeepSeek review
+
+The [saved review](report/measurements/literature_summary/example_summary.md)
+and [token counts](report/measurements/literature_summary/real_llm_results.json)
+are included in the offline checks. Running a new review **incurs API charges**.
+
+1. Complete [QuickStart](#quickstart). Store `LLM_API_KEY` in a private
+   `.env` in the repository root. Keep the key out of version control.
+2. Run one review and verify the result.
+
+```sh
+docker compose run --rm -e LLM_API_KEY runner experiments.run_real_llm
+docker compose run --rm runner experiments.validate_results --live
+```
+
+If your private file is one level above the repository, use
+`docker compose --env-file ../.env run --rm -e LLM_API_KEY runner experiments.run_real_llm`
+for the first command. The runner sends the question and retrieved public
+arXiv evidence to DeepSeek. It allows one follow-up search, up to three
+papers per search and two attempts per step. The experiment approves the
+draft automatically and verifies that the saved text, published copy and
+approved draft match. It checks for a single registration and waits for
+the Temporal result before shutdown. The dashboard keeps its current mode.
+
+For interactive live reviews, set `HARNESS_FORCE_MOCK=0`,
+`LLM_PROVIDER=deepseek`, `SEARCH_PROVIDER=arxiv` and `LLM_API_KEY` in
+`.env` using [the template](.env.example). Wait for active jobs to finish
+and run `docker compose up -d --wait`. Restore `HARNESS_FORCE_MOCK=1`
+and repeat the command to return to mock mode.
+
+## Scope
+
+This is a single-host teaching system. The tenant field controls scheduling.
+The API has no authentication. Keep the ports bound to loopback and use a
+trusted machine. Temporal history, the SQLite registry and saved reports
+belong to the same workspace. Keep their volumes together.

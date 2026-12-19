@@ -1,7 +1,6 @@
 "use strict";
 
-// Keep the form and its request identity together. A lost POST response
-// should be retried under the same key, even after reloading the tab.
+// Retain the request key across reloads in case a POST response was lost.
 window.compose = (() => {
   const byId = id => document.getElementById(id);
   const form = byId("create");
@@ -12,7 +11,9 @@ window.compose = (() => {
 
   function data() {
     const payload = Object.fromEntries(new FormData(form));
+
     payload.deadline_seconds = Number(payload.deadline_seconds);
+
     return {...payload, idempotency_key: identity};
   }
 
@@ -36,6 +37,7 @@ window.compose = (() => {
 
   function fill(row) {
     form.reset();
+
     for (const name of ["request", "tenant_id", "job_class", "deadline_seconds"]) {
       if (row[name] !== undefined) form.elements.namedItem(name).value = row[name];
     }
@@ -44,7 +46,9 @@ window.compose = (() => {
   function restore() {
     try {
       const row = JSON.parse(sessionStorage.getItem(key));
+
       if (!row || typeof row.request !== "string" || !row.idempotency_key) return;
+
       fill(row);
       identity = row.idempotency_key;
       modified = true;
@@ -69,8 +73,10 @@ window.compose = (() => {
 
   function reuse(row) {
     if (modified && !confirm("Replace the question saved in this tab?")) return false;
+
     fill(row);
     change();
+
     return true;
   }
 
@@ -88,5 +94,6 @@ window.compose = (() => {
     topic.focus();
   };
   restore();
+
   return {data, reset, reuse};
 })();

@@ -1,5 +1,4 @@
-ARG PYTHON_IMAGE=python:3.13.5-slim-bookworm
-FROM ${PYTHON_IMAGE}
+FROM python:3.13.5-slim-bookworm
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -15,7 +14,7 @@ RUN python -m pip install -r requirements.txt && python -m pip check
 RUN groupadd --gid 1000 app \
     && useradd --uid 1000 --gid app --create-home --shell /usr/sbin/nologin app
 
-COPY pyproject.toml Makefile README.md ./
+COPY pyproject.toml ./
 COPY src ./src
 COPY experiments ./experiments
 COPY tests ./tests

@@ -88,7 +88,7 @@ You must demonstrate at least one run with a real LLM, either local or available
 
 - You must provide logs that correlate the job, step, attempt, and event. You must not commit secrets or API keys to the repository.
 
-  > **Implementation:** `metrics.correlate`, `metrics.structured_log`, and `Activities._start_correlate/_log_step` emit job, step, Activity attempt, tenant, and event fields. `.env` is excluded by `.gitignore` and `.dockerignore`; `.env.example` contains names only, and Docker receives secrets at runtime.
+  > **Implementation:** `Activities._attempt` records each start and finish with the job, tenant, workflow run, Activity ID, step and attempt. Event logs carry the job and event IDs. Git and Docker exclude `.env`. Docker receives credentials at runtime.
 
 ## Part 1. An Agent That Survives a Restart
 
@@ -139,7 +139,7 @@ You must measure:
 
 - Time from restored worker availability to resumed processing.
 
-  > **Implementation:** `run_failures._recovery_block` records kill-to-ready, ready-to-first-Activity, ready-to-waiting, and ready-to-completion.
+  > **Implementation:** `ActivityLog.recovery` in `experiments/run_failures.py` measures worker startup and the time from readiness to the next Activity, approval wait and completion.
 
 - Job completion time with and without a failure.
 
@@ -147,7 +147,7 @@ You must measure:
 
 - Number of repeated LLM and tool calls.
 
-  > **Implementation:** `run_failures._step_attempts` reads correlated attempts; `metrics.summarize_attempts` separates physical and logical counts.
+  > **Implementation:** `ActivityLog.attempts` reads correlated starts. `metrics.summarize_attempts` counts a follow-up search as a new logical step and an attempt above one as a retry.
 
 - Number of duplicate logical side effects.
 
@@ -245,7 +245,7 @@ You must measure:
 
 - Time until processing actually stops after cancellation.
 
-  > **Implementation:** `run_events.py` measures cancel-to-stop and cancel-to-terminal distributions, stored in `events_results.json` and rendered in `report/REPORT.md`.
+  > **Implementation:** `run_events.py` matches HTTP receipt with the final agent Activity finish and the persisted cancellation separately. See `report/measurements/literature_summary/events_results.json` and the event results in `report/REPORT.md`.
 
 ## Part 3. Backpressure and Fair Scheduling
 
@@ -291,7 +291,7 @@ You must run three phases: steady load below processing capacity, a burst above 
 
 For each policy, you must perform at least three runs with identical parameters and recorded random seeds. You must choose a workload large enough to collect sufficient completed jobs for each class and user to calculate distributions. You must report the absolute number of observations alongside p95.
 
-> **Implementation:** `make exp-load` runs FIFO/fair for seeds 1, 2, and 3 with identical per-seed workloads/limits. Each run completes 200 jobs with at least 20 observations per user/class. `metrics.compute_metrics` emits `n`, p50, p95, max; `report_gen.load_tables` prints `n` beside p95.
+> **Implementation:** The [paired load experiment](README.md#fair-scheduling-and-fifo) runs FIFO and round robin for seeds 1, 2 and 3 with identical workloads and limits. Each run completes 200 jobs with at least 20 observations per user and class. `report_gen.load_tables` prints the sample count beside p95.
 
 ### Metrics
 
@@ -316,7 +316,7 @@ You must submit:
 
 1. Source code with pinned dependencies and infrastructure configuration.
 
-   > **Implementation:** `src/`; exact versions in `requirements.txt`/`pyproject.toml`; `Dockerfile`, `docker-compose.yml`, and `scripts/docker_stack.sh`.
+   > **Implementation:** The source is in `src/`. `requirements.txt` pins the dependencies. `Dockerfile` and `docker-compose.yml` define the runtime.
 
 2. A README explaining your stack choice, component architecture, state model, and setup instructions.
 
@@ -324,7 +324,7 @@ You must submit:
 
 3. Commands or scripts to reproduce failures, duplicate event delivery, and load.
 
-   > **Implementation:** `Makefile` targets invoke `experiments/run_failures.py`, `run_events.py`, `run_load.py`, and `run_real_llm.py`; Docker equivalents are provided.
+   > **Implementation:** The [reproduction commands](README.md#test-and-reproduce) use the Compose runner for recovery, event delivery, scheduling and live reviews.
 
 4. Automated checks for key guarantees: idempotency, recovery, terminal states, cancellation, and concurrency limits.
 
@@ -369,7 +369,7 @@ You must include everything in a Git repository. In your report, you must also a
 | Recovery and idempotency | 30 | You reproduce failures, demonstrate job resumption, and ensure that redelivery does not duplicate a logical publication. | `run_failures.py`, unique publication insertion, restart/lost-ack scenarios, measurements, and validator assertions. |
 | Event-driven lifecycle | 25 | You demonstrate external events, deadlines, cancellation, duplicate handling, and the documented race-resolution rules. | `run_events.py`, Signal/outbox code, and integration tests for approval, deadlines, cancellation, duplicates, races, restart, and terminal immutability. |
 | Backpressure and scheduling | 25 | You bound resource use and admission, implement a fair policy, and compare it with FIFO. | Scheduler limit/admission/picker code; six seeded FIFO/fair runs; rejection, contention, sustained, and imbalanced-overload experiments. |
-| Reproducibility and analysis | 20 | You provide working setup instructions, reproducible scenarios, and measurements that support your conclusions and stated limitations. | Make/Docker commands, pinned environment, raw measurements, generated report tables, real-model evidence, and `experiments.validate_results`. |
+| Reproducibility and analysis | 20 | You provide working setup instructions, reproducible scenarios, and measurements that support your conclusions and stated limitations. | Docker Compose commands, pinned environment, raw measurements, generated report tables, real-model evidence, and `experiments.validate_results`. |
 | **Total** | **100** | | |
 
 ## Useful Links

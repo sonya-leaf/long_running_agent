@@ -1,5 +1,3 @@
-"""Execute activities with the retry and timeout settings saved at admission."""
-
 from datetime import timedelta
 
 from temporalio import workflow
@@ -10,6 +8,7 @@ from src.models import WorkflowConfig
 
 async def run_activity(config: WorkflowConfig, fn, *args):
     timeout = timedelta(seconds=config.start_to_close_timeout)
+
     return await workflow.execute_activity(
         fn,
         args=list(args),

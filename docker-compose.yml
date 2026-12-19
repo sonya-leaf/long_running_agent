@@ -1,24 +1,14 @@
-# Single-host deployment: Temporal dev server + API + worker, all on one network.
-# `docker compose up -d --build` starts the whole harness with deterministic mock
-# adapters; set HARNESS_FORCE_MOCK=0, LLM_PROVIDER=deepseek and LLM_API_KEY to use
-# the real model (see README).
 name: long-running-agent
 
 x-app: &app
-  image: long-running-agent:local
-  build:
-    context: .
-    dockerfile: Dockerfile
-    args:
-      PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.13.5-slim-bookworm}
+  image: &image ${COMPOSE_PROJECT_NAME}:local
+  build: .
   init: true
   environment: &app-env
     TEMPORAL_HOST: temporal:7233
     TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE:-default}
     TEMPORAL_TASK_QUEUE: ${TEMPORAL_TASK_QUEUE:-research-agent}
     SCHEDULER_WORKFLOW_ID: ${SCHEDULER_WORKFLOW_ID:-scheduler-literature}
-    HARNESS_DATA_DIR: /app/data
-    # Containers must bind all interfaces for the published port to work.
     HARNESS_API_HOST: 0.0.0.0
     HARNESS_FORCE_MOCK: ${HARNESS_FORCE_MOCK:-1}
     SEARCH_PROVIDER: ${SEARCH_PROVIDER:-mock}
@@ -32,8 +22,6 @@ x-app: &app
     MAX_STEPS: ${MAX_STEPS:-40}
     DEFAULT_DEADLINE_SECONDS: ${DEFAULT_DEADLINE_SECONDS:-600}
   volumes:
-    # SQLite registry, publication keys, delivery outbox and report files are shared
-    # by API and worker, and survive container restarts.
     - harness-data:/app/data
   depends_on:
     temporal:
@@ -42,27 +30,20 @@ x-app: &app
 
 services:
   temporal:
-    # Dev server with a file-backed store so workflow history (the authoritative job
-    # state) survives `docker compose restart`. Override TEMPORAL_IMAGE to use a
-    # registry mirror.
-    image: ${TEMPORAL_IMAGE:-temporalio/temporal:1.10.1}
+    image: temporalio/temporal:1.10.1
     command:
       - server
       - start-dev
       - --ip
       - 0.0.0.0
-      - --port
-      - "7233"
-      - --ui-port
-      - "8233"
       - --db-filename
       - /home/temporal/temporal.db
     ports:
-      - "127.0.0.1:7233:7233"   # gRPC API used by the app and by the temporal CLI
-      - "127.0.0.1:8233:8233"   # web UI: http://localhost:8233
+      - "127.0.0.1:7233:7233"
+      - "127.0.0.1:8233:8233"
     volumes:
       - temporal-data:/home/temporal
-    healthcheck:
+    healthcheck: &temporal-health
       test: ["CMD", "temporal", "operator", "cluster", "health", "--address", "127.0.0.1:7233"]
       interval: 5s
       timeout: 5s
@@ -72,7 +53,6 @@ services:
 
   api:
     <<: *app
-    command: ["python", "-m", "src.api.server"]
     ports:
       - "127.0.0.1:8000:8000"
     healthcheck:
@@ -89,14 +69,51 @@ services:
       <<: *app-env
       LLM_API_KEY: ${LLM_API_KEY:-}
 
+  checks:
+    profiles: ["tools"]
+    image: *image
+    network_mode: none
+    environment:
+      HARNESS_FORCE_MOCK: "1"
+    volumes:
+      - ./report:/app/report:ro
+    command:
+      - sh
+      - -ec
+      - |
+        ruff check src tests experiments
+        ruff format --check src tests experiments
+        python -m pytest -q tests/unit
+        python -m experiments.validate_results
+
+  test-temporal:
+    profiles: ["tools"]
+    image: temporalio/temporal:1.10.1
+    command: ["server", "start-dev", "--ip", "0.0.0.0", "--headless"]
+    healthcheck: *temporal-health
+
+  runner:
+    profiles: ["tools"]
+    image: *image
+    init: true
+    depends_on:
+      test-temporal:
+        condition: service_healthy
+    environment:
+      TEMPORAL_HOST: test-temporal:7233
+      TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE:-default}
+      HARNESS_FORCE_MOCK: "1"
+    volumes:
+      - ./data/docker/report:/app/report
+    entrypoint: ["python", "-m"]
+    command: ["tests.run_integration_suite"]
+
 volumes:
-  # Fixed names so plain `docker run` (scripts/docker_stack.sh) and Compose share
-  # the same persisted state.
   harness-data:
-    name: long-running-agent-harness-data
+    name: ${COMPOSE_PROJECT_NAME}-harness-data
   temporal-data:
-    name: long-running-agent-temporal-data
+    name: ${COMPOSE_PROJECT_NAME}-temporal-data
 
 networks:
   default:
-    name: long-running-agent-net
+    name: ${COMPOSE_PROJECT_NAME}-net

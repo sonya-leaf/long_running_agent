@@ -1,0 +1,7 @@
+*.py text eol=lf
+*.js text eol=lf
+# Keep generated files and approved report hashes stable across checkouts.
+*.md text eol=lf
+*.svg text eol=lf
+*.json text eol=lf
+*.csv text eol=lf
