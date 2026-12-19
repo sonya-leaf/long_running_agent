@@ -1,124 +1,168 @@
 {
   "scenario": "literature_summary",
+  "request": "How do researchers evaluate retrieval-augmented generation?",
+  "created_iso": "2026-12-19T11:52:26.236115+00:00",
   "provider": "deepseek",
   "model": "deepseek-chat",
   "state": "SUCCEEDED",
-  "publication": "job-a98353dc29bb",
+  "publication": "job-c095274e6ada4c2a8bcd65928af02b41",
+  "publications": 1,
   "search": {
     "provider": "arxiv",
     "review_rounds": 0,
-    "papers_reviewed": 4,
+    "papers_reviewed": 3,
     "verdict": "ready",
-    "reason": "All four supplied abstracts/texts address RAG evaluation methods or evaluation frameworks (Ragas, MIRAGE, OmniEval) plus one RAG application with ROUGE-based evaluation; together they cover reference-free metrics, benchmark-based component evaluation, and domain-specific multi-stage evaluation, which is sufficient to summarize coverage for the request. Evidence is limited to paper text/abstracts supplied; no external claims.",
+    "reason": "The three supplied papers collectively provide useful evidence on RAG evaluation: one industrial protocol combining human and LLM-judge annotation with statistical inference, one benchmark-based comparative evaluation of table-corpora RAG, and one domain-specific comparative accuracy evaluation. Coverage is limited for general-purpose RAG evaluation because only these supplied abstracts/excerpts are available and the third paper's evaluation section is truncated.",
     "assessments": [
       {
-        "affiliation": null,
-        "assessment_confidence": 0.0,
-        "baselines": [],
-        "datasets": [],
-        "domain": null,
-        "evidence_notes": "",
-        "evidence_strength": null,
-        "has_ab_test": null,
-        "has_ablation": null,
-        "id": "2309.15217v2",
-        "mechanism_overlap": null,
-        "source_url": "https://arxiv.org/pdf/2309.15217v2",
-        "title": "Ragas: Automated Evaluation of Retrieval Augmented Generation"
+        "authors": "Jiaru Zou, Dongqi Fu, Sirui Chen, Xinrui He, Zihao Li, Yada Zhu, Jiawei Han, Jingrui He",
+        "id": "2504.01346v4",
+        "retrieval_warning": "",
+        "source_url": "https://arxiv.org/pdf/2504.01346v4",
+        "text_source": "abstract_only",
+        "title": "RAG over Tables: Hierarchical Memory Index, Multi-Stage Retrieval, and Benchmarking"
       },
       {
-        "affiliation": null,
-        "assessment_confidence": 0.0,
-        "baselines": [],
-        "datasets": [],
-        "domain": null,
-        "evidence_notes": "",
-        "evidence_strength": null,
-        "has_ab_test": null,
-        "has_ablation": null,
-        "id": "2411.18583v1",
-        "mechanism_overlap": null,
-        "source_url": "https://arxiv.org/pdf/2411.18583v1",
-        "title": "Automated Literature Review Using NLP Techniques and LLM-Based Retrieval-Augmented Generation"
+        "authors": "Gr\u00e9goire Martinon, Alexandra Lorenzo de Brionne, J\u00e9r\u00f4me Bohard, Antoine Lojou, Damien Hervault, Nicolas J-B. Brunel",
+        "id": "2507.21753v1",
+        "retrieval_warning": "",
+        "source_url": "https://arxiv.org/pdf/2507.21753v1",
+        "text_source": "arxiv_pdf",
+        "title": "Towards a rigorous evaluation of RAG systems: the challenge of due diligence"
       },
       {
-        "affiliation": null,
-        "assessment_confidence": 0.0,
-        "baselines": [],
-        "datasets": [],
-        "domain": null,
-        "evidence_notes": "",
-        "evidence_strength": null,
-        "has_ab_test": null,
-        "has_ablation": null,
-        "id": "2402.13178v2",
-        "mechanism_overlap": null,
-        "source_url": "https://arxiv.org/pdf/2402.13178v2",
-        "title": "Benchmarking Retrieval-Augmented Generation for Medicine"
-      },
-      {
-        "affiliation": null,
-        "assessment_confidence": 0.0,
-        "baselines": [],
-        "datasets": [],
-        "domain": null,
-        "evidence_notes": "",
-        "evidence_strength": null,
-        "has_ab_test": null,
-        "has_ablation": null,
-        "id": "2412.13018v2",
-        "mechanism_overlap": null,
-        "source_url": "https://arxiv.org/pdf/2412.13018v2",
-        "title": "OmniEval: An Omnidirectional and Automatic RAG Evaluation Benchmark in Financial Domain"
+        "authors": "Jaewoong Kim, Moohong Min",
+        "id": "2402.01717v1",
+        "retrieval_warning": "",
+        "source_url": "https://arxiv.org/pdf/2402.01717v1",
+        "text_source": "arxiv_pdf",
+        "title": "From RAG to QA-RAG: Integrating Generative AI for Pharmaceutical Regulatory Compliance Process"
       }
     ],
-    "rejected_attempts": []
+    "notes": [
+      {
+        "id": "2504.01346v4",
+        "relevant": true,
+        "summary": "Abstract-only evidence. Proposes T-RAG for table-corpora retrieval and a MultiTableQA benchmark with 57,193 tables and 23,758 questions across three task types, sourced from real-world scenarios. Evaluation includes holistic comparisons over table retrieval, RAG, and table-to-graph representation-learning methods, reporting accuracy, recall, and running time, plus assessment of LLM inference upgrades under T-RAG. Limitation: no PDF text was supplied, so benchmark construction and metric definitions are not available in detail."
+      },
+      {
+        "id": "2507.21753v1",
+        "relevant": true,
+        "summary": "Abstract plus bounded PDF excerpt. Evaluates a production RAG assistant used in investment-fund due diligence with a protocol combining human annotations and LLM-Judge annotations. It targets failure modes including hallucinations, off-topic responses, failed citations, abstentions, language errors, and stochastic answers. The protocol generates 20 responses per question, splits responses into sentences, uses stratified sampling for human review, applies binary relevance and truthfulness labels, and uses programmatic checks for language, citations, and response rates. It reports using Prediction-Powered Inference (PPI)-inspired methods for statistically guaranteed performance estimates. Limitation: the supplied excerpt truncates the PPI section and later implementation details; partial answers and boilerplate language are explicitly not evaluated."
+      },
+      {
+        "id": "2402.01717v1",
+        "relevant": true,
+        "summary": "Abstract plus bounded PDF excerpt. Introduces QA-RAG for pharmaceutical regulatory compliance and evaluates it in comparative experiments against conventional RAG and other baselines, reporting improved accuracy. The supplied text describes evaluation of fine-tuned LLMs using BertScore precision, recall, and F1 on FDA regulatory Q&A data, with fine-tuned ChatGPT-3.5 Turbo ranking highest among the compared models. It also discusses comparing rerankers and the final answer agent. Limitation: the supplied excerpt ends at the start of the evaluation-metric section, so the complete comparative results, dataset construction for the main QA-RAG evaluation, and exact baseline comparisons are not available."
+      }
+    ],
+    "search_budget_exhausted": false
   },
   "llm": {
     "calls": 3,
-    "prompt_tokens": 46129,
-    "completion_tokens": 1950,
-    "total_tokens": 48079,
-    "latency_seconds": 17.689,
+    "prompt_tokens": 23596,
+    "completion_tokens": 1300,
+    "total_tokens": 24896,
+    "latency_seconds": 7.588,
     "per_call": [
       {
         "provider": "deepseek",
         "base_url": "https://api.deepseek.com",
         "model": "deepseek-chat",
         "authenticated": true,
-        "prompt_tokens": 61,
-        "completion_tokens": 30,
-        "latency": 1.633
+        "prompt_tokens": 78,
+        "completion_tokens": 11,
+        "latency": 0.896
       },
       {
         "provider": "deepseek",
         "base_url": "https://api.deepseek.com",
         "model": "deepseek-chat",
         "authenticated": true,
-        "prompt_tokens": 22652,
-        "completion_tokens": 737,
-        "latency": 5.149
+        "prompt_tokens": 11453,
+        "completion_tokens": 536,
+        "latency": 3.112
       },
       {
         "provider": "deepseek",
         "base_url": "https://api.deepseek.com",
         "model": "deepseek-chat",
         "authenticated": true,
-        "prompt_tokens": 23416,
-        "completion_tokens": 1183,
-        "latency": 10.907
+        "prompt_tokens": 12065,
+        "completion_tokens": 753,
+        "latency": 3.58
       }
     ]
   },
   "evidence": {
+    "workflow_result": "SUCCEEDED",
+    "finished_steps": [
+      {
+        "step": "plan_search",
+        "attempt": 1,
+        "duration_s": 0.8969074800006638,
+        "outcome": "completed",
+        "finished_iso": "2026-12-19T11:52:27.280584+00:00"
+      },
+      {
+        "step": "search",
+        "attempt": 1,
+        "duration_s": 30.063966874999096,
+        "outcome": "failed",
+        "finished_iso": "2026-12-19T11:52:57.370912+00:00"
+      },
+      {
+        "step": "search",
+        "attempt": 2,
+        "duration_s": 34.79641917800109,
+        "outcome": "completed",
+        "finished_iso": "2026-12-19T11:53:33.244308+00:00"
+      },
+      {
+        "step": "review_papers",
+        "attempt": 1,
+        "duration_s": 3.113368091000666,
+        "outcome": "completed",
+        "finished_iso": "2026-12-19T11:53:36.401231+00:00"
+      },
+      {
+        "step": "outline_summary",
+        "attempt": 1,
+        "duration_s": 0.00018628799989528488,
+        "outcome": "completed",
+        "finished_iso": "2026-12-19T11:53:36.436024+00:00"
+      },
+      {
+        "step": "summarize_papers",
+        "attempt": 1,
+        "duration_s": 3.5809902179989876,
+        "outcome": "completed",
+        "finished_iso": "2026-12-19T11:53:40.061784+00:00"
+      },
+      {
+        "step": "save_report",
+        "attempt": 1,
+        "duration_s": 0.0006403299994417466,
+        "outcome": "completed",
+        "finished_iso": "2026-12-19T11:53:40.429015+00:00"
+      },
+      {
+        "step": "publish",
+        "attempt": 1,
+        "duration_s": 0.004299989001083304,
+        "outcome": "completed",
+        "finished_iso": "2026-12-19T11:53:40.458175+00:00"
+      }
+    ],
     "authenticated_request": true,
     "real_output_confirmed": true,
     "mock_difference": true,
-    "mock_signature": "# Related work (simulated)"
+    "mock_signature": "# Related work (simulated)",
+    "approved_sha256": "7d73bd09c83b8fe3f70b85fe099ccfb8b421faef111089138c486fff0c492302"
   },
-  "approval_to_terminal_seconds": 0.675,
-  "report_path": "/Users/a.d.nikiforova/Public/ITMO/MyStudy/Agent/long_running_agent/data/real_llm-a026a79f4d/reports/job-a98353dc29bb.md",
-  "report_preview": "## Scope and search limitations\n\nThis summary covers the four supplied papers, only one of which proposes a general RAG evaluation framework. Two others are domain-specific benchmarks, and one is an application paper with indirect evaluation relevance. No search budget exhaustion was flagged, so no ",
+  "elapsed_seconds": 74.682,
+  "approval_to_terminal_seconds": 0.567,
+  "report_path": "example_summary.md",
   "cost": null,
-  "cost_reason": "not computed: the DeepSeek API response carries no cost metadata and pricing is tier/region dependent; per-call prompt/completion tokens are recorded so cost can be derived given a known rate"
+  "cost_reason": "The response includes token counts without a billed amount."
 }

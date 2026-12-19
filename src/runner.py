@@ -1,203 +1,172 @@
+import asyncio
+import atexit
 import os
-import signal
 import socket
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-# Prefer the project venv; inside a container/system Python fall back to the
-# interpreter that is already running (experiments spawn API/worker child processes).
-_VENV_PY = ROOT / ".venv" / "bin" / "python"
-PY = str(_VENV_PY) if _VENV_PY.exists() else sys.executable
+from temporalio.client import Client
+from temporalio.service import RPCError, RPCStatusCode
 
-
-def _wait_http(port: int, timeout: float = 30.0) -> bool:
-    dl = time.time() + timeout
-    while time.time() < dl:
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=1):
-                return True
-        except OSError:
-            time.sleep(0.3)
-    return False
-
-
-def _port_free(port: int) -> bool:
-    try:
-        with socket.create_connection(("127.0.0.1", port), timeout=0.2):
-            return False
-    except OSError:
-        return True
+from .config import ROOT, SETTINGS
 
 
 class Proc:
-    def __init__(self, proc: subprocess.Popen, tag: str, pidfile: Path | None = None):
-        self.proc = proc
-        self.tag = tag
-        self.pidfile = pidfile
+    """A child process owned by the current experiment, never a stale PID."""
 
-    def _remove_pidfile(self) -> None:
-        if self.pidfile:
-            try:
-                self.pidfile.unlink(missing_ok=True)
-            except Exception:
-                pass
+    def __init__(self, module: str, env: dict, log_path: Path):
+        self.log_path = log_path
+        log_path.parent.mkdir(exist_ok=True, parents=True)
+
+        with log_path.open("a") as log:
+            self.proc = subprocess.Popen(
+                [sys.executable, "-u", "-m", module],
+                cwd=ROOT,
+                env={**os.environ, **env},
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            )
+
+        atexit.register(self.stop)
+
+    def wait_ready(self, check, timeout: float = 40) -> "Proc":
+        deadline = time.monotonic() + timeout
+
+        try:
+            while time.monotonic() < deadline and self.proc.poll() is None:
+                if check():
+                    return self
+
+                time.sleep(0.1)
+
+            raise RuntimeError(f"Child failed to start. See {self.log_path}")
+
+        except BaseException:
+            self.stop()
+
+            raise
 
     def kill(self) -> None:
-        if self.proc.poll() is None:
-            try:
-                self.proc.send_signal(signal.SIGKILL)
-            except Exception:
-                pass
-            try:
-                self.proc.wait(timeout=5)
-            except Exception:
-                pass
-        self._remove_pidfile()
+        self.proc.kill()
+        self.proc.wait(timeout=5)
+        atexit.unregister(self.stop)
 
     def stop(self) -> None:
-        # Teardown is best-effort: a process the sandbox does not let us signal must
-        # not turn a successful run into a failure.
         if self.proc.poll() is None:
+            self.proc.terminate()
+
             try:
-                self.proc.terminate()
-                try:
-                    self.proc.wait(timeout=10)
-                except Exception:
-                    self.proc.kill()
-            except Exception:
-                pass
-        self._remove_pidfile()
+                self.proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.kill()
+
+        atexit.unregister(self.stop)
 
 
-def start_api(env: dict | None = None, port: int = 8000) -> Proc:
-    # Wait for the port to be free (a previous run's API may still be draining).
-    for _ in range(40):
-        if _port_free(port):
-            break
-        time.sleep(0.25)
-    if not _port_free(port):
-        # Never connect to a foreign process: its registry and scheduler would
-        # silently serve the "new" run with stale state.
-        raise RuntimeError(
-            f"port {port} is already in use (stale API?); set HARNESS_API_PORT to a free port")
-    e = os.environ.copy()
-    e.setdefault("HARNESS_API_PORT", str(port))
-    e.update(env or {})
-    (ROOT / "data").mkdir(exist_ok=True)
-    log = open(ROOT / "data" / f"api-{port}.log", "a")
-    p = subprocess.Popen([PY, "-m", "src.api_server"], cwd=str(ROOT),
-                         env=e, stdout=log, stderr=subprocess.STDOUT)
-    pidfile = ROOT / "data" / f"api-{port}.pid"
-    pidfile.write_text(str(p.pid))
-    if not _wait_http(port, 40):
-        raise RuntimeError(f"API did not become ready on {port}")
-    return Proc(p, "api", pidfile)
+def start_api(env: dict, port: int | None = None) -> Proc:
+    port = port or SETTINGS.api_port
+
+    def listening() -> bool:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                return True
+
+        except OSError:
+            return False
+
+    if listening():
+        raise RuntimeError(f"Port {port} is busy. Set HARNESS_API_PORT to a free port.")
+
+    data = Path(env["HARNESS_DATA_DIR"])
+    env = {**env, "HARNESS_API_PORT": str(port), "HARNESS_API_HOST": "127.0.0.1"}
+
+    return Proc("src.api.server", env, data / "api.log").wait_ready(listening)
 
 
-def start_worker(env: dict | None = None) -> Proc:
-    e = os.environ.copy()
-    e.update(env or {})
-    (ROOT / "data").mkdir(exist_ok=True)
-    log = open(ROOT / "data" / "worker.log", "a")
-    p = subprocess.Popen([PY, "-m", "src.worker"], cwd=str(ROOT),
-                         env=e, stdout=log, stderr=subprocess.STDOUT)
-    pidfile = ROOT / "data" / "worker.pid"
-    pidfile.write_text(str(p.pid))
-    time.sleep(2.5)  # worker connects fast
-    return Proc(p, "worker", pidfile)
+def start_worker(env: dict) -> Proc:
+    data = Path(env["HARNESS_DATA_DIR"])
+
+    ready = Path(env.get("WORKER_READY_FILE", data / "worker.ready"))
+
+    ready.unlink(missing_ok=True)
+
+    env = {**env, "WORKER_READY_FILE": str(ready)}
+
+    return Proc("src.orchestration.worker", env, data / "worker.log").wait_ready(
+        ready.is_file
+    )
+
+
+async def _connect() -> Client:
+    cfg = SETTINGS.temporal
+
+    return await Client.connect(cfg.host, namespace=cfg.namespace)
+
+
+def wait_for_workflow_result(workflow_id: str, timeout: float = 60) -> str:
+    """Keep the worker alive until Temporal commits the workflow's result."""
+
+    async def wait():
+        async with asyncio.timeout(timeout):
+            client = await _connect()
+
+            return await client.get_workflow_handle(workflow_id).result()
+
+    return asyncio.run(wait())
+
+
+async def _terminate(client: Client, workflow_id: str) -> None:
+    try:
+        await client.get_workflow_handle(workflow_id).terminate(
+            reason="experiment teardown"
+        )
+    except RPCError as exc:
+        if exc.status != RPCStatusCode.NOT_FOUND:
+            raise
 
 
 def terminate_scheduler(scheduler_id: str) -> None:
-    try:
-        subprocess.run(["temporal", "workflow", "terminate", "--workflow-id", scheduler_id],
-                       capture_output=True, text=True, timeout=30)
-    except Exception:
-        pass
-    time.sleep(1.0)
+    """Use the SDK so teardown also works inside the Python-only image."""
+
+    async def terminate():
+        await _terminate(await _connect(), scheduler_id)
+
+    asyncio.run(terminate())
 
 
-async def _terminate_task_queue(task_queue: str, scheduler_id: str | None = None,
-                                timeout: float = 20.0) -> int:
-    """Terminate the scheduler and every workflow on a task queue, then return the
-    number still running after the drain window (0 on success)."""
-    import asyncio
+async def _terminate_task_queue(
+    task_queue: str, scheduler_id: str | None, timeout: float
+) -> int:
+    client = await _connect()
 
-    from temporalio.client import Client
-
-    from .config import TemporalConfig
-
-    client = await Client.connect(
-        TemporalConfig.host, namespace=TemporalConfig.namespace)
-    q = f"TaskQueue = '{task_queue}' AND ExecutionStatus = 'Running'"
     if scheduler_id:
-        try:
-            await client.get_workflow_handle(scheduler_id).terminate(
-                reason="teardown")
-        except Exception:
-            pass
-    try:
-        async for exec in client.list_workflows(query=q):
-            try:
-                await client.get_workflow_handle(exec.id).terminate(
-                    reason="teardown")
-            except Exception:
-                pass
-    except Exception:
-        pass
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        running = 0
-        try:
-            async for _ in client.list_workflows(query=q):
-                running += 1
-        except Exception:
-            running = -1  # list failed; re-check next iteration
-        if running == 0:
-            return 0
-        await asyncio.sleep(0.5)
-    try:
-        n = 0
-        async for _ in client.list_workflows(query=q):
-            n += 1
-        return n
-    except Exception:
-        return -1
+        await _terminate(client, scheduler_id)
+
+    query = f"TaskQueue = '{task_queue}' AND ExecutionStatus = 'Running'"
+    deadline = time.monotonic() + timeout
+
+    while True:
+        running = [item.id async for item in client.list_workflows(query=query)]
+
+        if not running or time.monotonic() >= deadline:
+            return len(running)
+
+        for workflow_id in running:
+            await _terminate(client, workflow_id)
+
+        await asyncio.sleep(0.3)
 
 
-def terminate_task_queue(task_queue: str, scheduler_id: str | None = None,
-                         timeout: float = 20.0) -> int:
-    if not task_queue:
-        return 0
-    try:
-        import asyncio
-
-        return asyncio.run(_terminate_task_queue(
-            task_queue, scheduler_id=scheduler_id, timeout=timeout))
-    except Exception:
-        return -1
+def terminate_task_queue(
+    task_queue: str, scheduler_id: str | None = None, timeout: float = 20
+) -> int:
+    return asyncio.run(_terminate_task_queue(task_queue, scheduler_id, timeout))
 
 
 def cleanup_task_queue(task_queue: str) -> None:
-    """Terminate every running workflow on a task queue (the ABANDON children)
-    after an experiment. Best-effort: teardown must never fail the run."""
-    terminate_task_queue(task_queue)
+    remaining = terminate_task_queue(task_queue)
 
-
-def kill_leftovers() -> None:
-    """Terminate harness processes recorded in data/*.pid after a crashed run."""
-    for pidfile in (ROOT / "data").glob("*.pid") if (ROOT / "data").exists() else []:
-        try:
-            pid = int(pidfile.read_text().strip())
-            os.kill(pid, signal.SIGKILL)
-        except (ValueError, ProcessLookupError, PermissionError):
-            pass
-        except Exception:
-            pass
-        try:
-            pidfile.unlink(missing_ok=True)
-        except Exception:
-            pass
-    time.sleep(1.0)
+    if remaining:
+        raise RuntimeError(f"{remaining} workflows still running on {task_queue}")

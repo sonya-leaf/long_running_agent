@@ -4,7 +4,7 @@
 
 You will build an agent execution environment that manages long-running tasks, recovers from failures, responds to external events, and controls workload.
 
-> **Implementation:** The environment is implemented with Temporal in `src/workflows.py` and `src/activities.py`, the HTTP/event layer in `src/api_server.py`, durable application state in `src/registry.py`, and workload control in `SchedulerWorkflow`. Recovery, events, and load are reproduced by `experiments/run_failures.py`, `run_events.py`, and `run_load.py`.
+> **Implementation:** The environment is implemented with Temporal in `src/orchestration/`, the HTTP/event layer in `src/api/server.py`, durable application state in `src/storage/registry.py`, and workload control in `SchedulerWorkflow`. Recovery, events, and load are reproduced by `experiments/run_failures.py`, `run_events.py`, and `run_load.py`.
 
 In this assignment, a **harness** is the infrastructure layer around an agent: state persistence, step execution, event delivery, retries, cancellation, scheduling, and observability. LLM response quality is not the primary focus of assessment.
 
@@ -22,23 +22,23 @@ You must choose **one** implementation option. System behavior requirements and 
 | **Temporal** | Temporal Server, workers, Workflows, and Activities; an external result store if needed. | You must orchestrate the process in a Workflow and place LLM and tool calls in Activities. You can use external Signals or Updates, durable timers, and retry policies. You must ensure Workflow determinism and idempotent Activity side effects. |
 | **Your choice** | Another workflow engine, a task queue, or a custom event-driven runtime. | You must justify your choice and explain how you provide durable state, redelivery, recovery, and workload control. |
 
-> **Implementation (selected Temporal row):** `ResearchJobWorkflow` and `SchedulerWorkflow` in `src/workflows.py` orchestrate jobs. LLM, search, report-save, publication, and status operations are Activities in `src/activities.py`. `ResearchJobWorkflow.submit_event` receives Signals; `_await_approval` and `_remaining` use durable waits/timers; `_retry_policy` defines retry behavior. Runtime settings are captured in durable `WorkflowConfig` input, and continue-as-new state is snapshotted/restored. `JobRegistry.publish` makes publication idempotent with a unique `publication_id`.
+> **Implementation (selected Temporal row):** `ResearchJobWorkflow` and `SchedulerWorkflow` in `src/orchestration/job.py` and `src/orchestration/scheduler.py` orchestrate jobs. LLM, search, report-save, publication, and status operations are Activities in `src/orchestration/activities.py`. `ResearchJobWorkflow.submit_event` receives Signals; `_await_approval` and `_remaining` use durable waits/timers; `src/orchestration/execution.py` defines retry behavior. Runtime settings are captured in durable `WorkflowConfig` input, and continue-as-new state is snapshotted/restored. `JobRegistry.publish` makes publication idempotent with a unique `publication_id`.
 
 You can use FastStream as the foundation for broker interaction, but it is not a ready-made replacement for a durable workflow engine. You must separately design state persistence and process resumption. For any stack, you must pin dependency versions and document message delivery settings.
 
-> **Implementation:** Exact Python dependency versions are pinned in `requirements.txt` and `pyproject.toml`; Python and Temporal image versions are pinned in `Dockerfile` and `docker-compose.yml`. At-least-once Signal delivery, the SQLite outbox, retries, confirmation, and deduplication are documented in `README.md` and implemented by `JobRegistry.register_event`, `api_server._relay_once`, and `ResearchJobWorkflow.submit_event`.
+> **Implementation:** Exact Python dependency versions are pinned in `requirements.txt` and `pyproject.toml`; Python and Temporal image versions are pinned in `Dockerfile` and `docker-compose.yml`. At-least-once Signal delivery, the SQLite outbox, retries, confirmation, and deduplication are documented in `README.md` and implemented by `JobRegistry.register_event`, `src.api.server._relay_once`, and `ResearchJobWorkflow.submit_event`.
 
 ## Application Scenario
 
 You must implement an agent that prepares a report from a collection of documents. You may choose another scenario with an equivalent lifecycle.
 
-> **Implementation:** The agent prepares an arXiv related-work report. `src/literature.py` implements planning, evidence review, outlining, and summary generation; `ArxivSearchTool` retrieves papers and bounded PDF text; the Markdown report is saved and published.
+> **Implementation:** The agent prepares an arXiv related-work report. `src/agent/literature.py` implements planning, evidence review, outlining, and summary generation; `ArxivSearchTool` retrieves papers and bounded PDF text; the Markdown report is saved and published.
 
 Your process can follow this sequence:
 
 1. Accept a job and register its identifier.
 
-   > **Implementation:** `POST /jobs` in `src/api_server.py:create_job` constructs a `JobSpec`, registers it through `JobRegistry.create_or_get`, and submits it to `SchedulerWorkflow`.
+   > **Implementation:** `POST /jobs` in `src/api/server.py:create_job` constructs a `JobSpec`, registers it through `JobRegistry.create_or_get`, and submits it to `SchedulerWorkflow`.
 
 2. Retrieve documents through a tool and extract the required information.
 
@@ -46,7 +46,7 @@ Your process can follow this sequence:
 
 3. Generate a draft report using an LLM.
 
-   > **Implementation:** `literature_step` delegates to `src/literature.py:execute`; planning, review, outline, and summary operations use `MockLLM` or `OpenAILLM`.
+   > **Implementation:** `literature_step` delegates to `src/agent/literature.py:execute`; planning, review, outline, and summary operations use `MockLLM` or `OpenAILLM`.
 
 4. Request human approval or wait for an external event when necessary.
 
@@ -58,17 +58,17 @@ Your process can follow this sequence:
 
 You must include at least one step at which the agent chooses its next action: calling a tool, requesting approval, or completing the task. You must bound the number of steps and resource consumption.
 
-> **Implementation:** The LLM evidence-review operation in `src/literature.py:execute` chooses whether to request a narrower follow-up search or proceed to outline/summary. `ResearchJobWorkflow._literature_main` follows that choice. `MAX_STEPS`, `max_loop_iterations`, review-round/query limits, deadlines, Activity attempts, retrieval/PDF limits, and LLM output-token caps bound resource use.
+> **Implementation:** The LLM evidence-review operation in `src/agent/literature.py:execute` chooses whether to request a narrower follow-up search or proceed to outline/summary. `ResearchJobWorkflow._literature_main` follows that choice. `MAX_STEPS`, `max_loop_iterations`, review-round/query limits, deadlines, Activity attempts, retrieval/PDF limits, and LLM output-token caps bound resource use.
 
 You must demonstrate at least one run with a real LLM, either local or available through an API. For load experiments and reproducible failure scenarios, you may use deterministic LLM and tool simulators with configurable delays and errors. You must report real-model and simulated results separately.
 
-> **Implementation:** `experiments/run_real_llm.py` forces the DeepSeek adapter and live arXiv retrieval, records authenticated calls/tokens, and verifies output differs from the mock template. Evidence is stored separately in `real_llm_results.json` and `example_summary.md`. Failure/event/load experiments force deterministic adapters and produce separate JSON/CSV artifacts and report tables.
+> **Implementation:** `experiments/run_real_llm.py` forces the DeepSeek adapter and live arXiv retrieval, records authenticated calls and tokens, and verifies that the approved draft matches both the saved file and the published copy. Evidence is stored separately in `real_llm_results.json` and `example_summary.md`. Failure/event/load experiments force deterministic adapters and produce separate JSON/CSV artifacts and report tables.
 
 ## General Requirements
 
 - You must assign each job a `job_id`, a user identifier `tenant_id`, a creation time, and a deadline. You must set priorities and limits explicitly or through documented defaults.
 
-  > **Implementation:** `JobSpec` in `src/models.py` contains these fields. `CreateJobRequest` and `api_server.create_job` validate/build them; `WorkflowConfig` captures limits. Priority is explicitly restricted to `0`; defaults are documented in `README.md` and `src/config.py`.
+  > **Implementation:** `JobSpec` in `src/models.py` contains these fields. `CreateJobRequest` and `src.api.server.create_job` validate/build them; `WorkflowConfig` captures limits. Priority is explicitly restricted to `0`; defaults are documented in `README.md` and `src/config.py`.
 
 - You must ensure that job state and completed step results survive worker restarts.
 
@@ -80,15 +80,15 @@ You must demonstrate at least one run with a real LLM, either local or available
 
 - You must prevent a repeated creation request with the same idempotency key from creating a second logical job.
 
-  > **Implementation:** SQLite has a unique idempotency key, and `JobRegistry.create_or_get` is transactional. `api_server._payload_matches` returns the existing job for identical replay and HTTP 409 for changed payload. Sequential and concurrent integration tests cover both cases.
+  > **Implementation:** SQLite has a unique idempotency key, and `JobRegistry.create_or_get` is transactional. `src.api.server._payload_matches` returns the existing job for identical replay and HTTP 409 for changed payload. Sequential and concurrent integration tests cover both cases.
 
 - You must expose operations for job creation, status retrieval, external event submission, and cancellation. You may use an HTTP API or a CLI; a graphical interface is not required.
 
-  > **Implementation:** `src/api_server.py` exposes `POST /jobs`, `GET /jobs/{job_id}`, `POST /jobs/{job_id}/events`, and `POST /jobs/{job_id}/cancel`. `src/api_client.py` and `README.md` provide clients/examples.
+  > **Implementation:** `src/api/server.py` exposes `POST /jobs`, `GET /jobs/{job_id}`, `POST /jobs/{job_id}/events`, and `POST /jobs/{job_id}/cancel`. `src/api/client.py` and `README.md` provide clients/examples.
 
 - You must provide logs that correlate the job, step, attempt, and event. You must not commit secrets or API keys to the repository.
 
-  > **Implementation:** `metrics.correlate`, `metrics.structured_log`, and `Activities._start_correlate/_log_step` emit job, step, Activity attempt, tenant, and event fields. `.env` is excluded by `.gitignore` and `.dockerignore`; `.env.example` contains names only, and Docker receives secrets at runtime.
+  > **Implementation:** `Activities._attempt` records each start and finish with the job, tenant, workflow run, Activity ID, step and attempt. Event logs carry the job and event IDs. Git and Docker exclude `.env`. Docker receives credentials at runtime.
 
 ## Part 1. An Agent That Survives a Restart
 
@@ -96,7 +96,7 @@ You must demonstrate at least one run with a real LLM, either local or available
 
 You must implement multi-step processing with persisted progress, bounded retries, and idempotent side effects.
 
-> **Implementation:** `ResearchJobWorkflow` persists phases/results in Temporal, `_exec/_retry_policy` bounds retries, and `JobRegistry.publish` transactionally deduplicates the externally visible publication effect.
+> **Implementation:** `ResearchJobWorkflow` persists phases/results in Temporal, `run_activity` bounds retries, and `JobRegistry.publish` transactionally deduplicates the externally visible publication effect.
 
 1. You must divide the process into steps and define which results are persisted between them.
 
@@ -104,7 +104,7 @@ You must implement multi-step processing with persisted progress, bounded retrie
 
 2. You must configure timeouts, the maximum number of attempts, and delays between retries. You must distinguish transient errors from permanent errors.
 
-   > **Implementation:** `_exec` applies start-to-close and heartbeat timeouts; `_retry_policy` configures three attempts, exponential backoff, and a maximum interval. `TransientError`, `PermanentError`, and `classify_http_error` classify transport/408/429/5xx as transient and other 4xx as permanent. Unit tests cover this.
+   > **Implementation:** `run_activity` applies start-to-close and heartbeat timeouts and configures three attempts by default with bounded exponential backoff. `TransientError`, `PermanentError`, and `classify_http_error` classify transport/408/429/5xx as transient and other 4xx as permanent. Unit tests cover this.
 
 3. You must implement a test external operation with an observable side effect, such as registering a report publication. You must ensure that the receiving service supports an idempotency key or an equivalent deduplication mechanism.
 
@@ -127,7 +127,7 @@ You must reproduce the following scenarios and verify the expected behavior:
 | The worker is terminated between two steps. | Processing resumes after restart; steps with durably persisted results are not executed again. | S5 and stricter S8 in `experiments/run_failures.py`; S8 kills after planning completes and before search is scheduled. Attempt logs verify completed work is not repeated. |
 | The worker is terminated during an LLM or tool call. | After a timeout or detection of worker loss, the step resumes according to the retry policy. You must account for an uncertain external call outcome in your report. | S6 synchronizes with an active Activity, kills the worker, observes timeout/retry, and records one extra physical call. `report/REPORT.md` discusses uncertain outcomes. |
 | An external side effect has occurred, but no acknowledgment is received. | A retry does not create a duplicate logical publication. | S4 enables lost-ack injection, ends `SUCCEEDED`, and asserts publication count equals one. |
-| A transient error occurs repeatedly. | Bounded retries with delays are applied; once attempts are exhausted, the job reaches a terminal status with a clear explanation. | S2 injects repeated transient failures and checks `FAILED`, three attempts, and a clear error. S1 verifies recovery; S3 verifies no retry for a permanent error. |
+| A transient error occurs repeatedly. | Bounded retries with delays are applied; once attempts are exhausted, the job reaches a terminal status with a clear explanation. | S2 injects repeated transient failures and checks `FAILED`, two configured attempts, and a clear error. S1 verifies recovery; S3 verifies no retry for a permanent error. |
 
 You do not need to guarantee a single physical LLM call when a response is lost. You must distinguish repeated computation from duplicate side effects and explicitly describe the guarantees you achieved. Any exactly-once claim must be limited to the operations and system boundaries for which you have demonstrated that guarantee.
 
@@ -139,7 +139,7 @@ You must measure:
 
 - Time from restored worker availability to resumed processing.
 
-  > **Implementation:** `run_failures._recovery_block` records kill-to-ready, ready-to-first-Activity, ready-to-waiting, and ready-to-completion.
+  > **Implementation:** `ActivityLog.recovery` in `experiments/run_failures.py` measures worker startup and the time from readiness to the next Activity, approval wait and completion.
 
 - Job completion time with and without a failure.
 
@@ -147,7 +147,7 @@ You must measure:
 
 - Number of repeated LLM and tool calls.
 
-  > **Implementation:** `run_failures._step_attempts` reads correlated attempts; `metrics.summarize_attempts` separates physical and logical counts.
+  > **Implementation:** `ActivityLog.attempts` reads correlated starts. `metrics.summarize_attempts` counts a follow-up search as a new logical step and an attempt above one as a retry.
 
 - Number of duplicate logical side effects.
 
@@ -189,7 +189,7 @@ You must implement:
 
 - Job cancellation while queued, running, or waiting for an event.
 
-  > **Implementation:** `api_server.cancel_job` submits a cancel event and signals `SchedulerWorkflow.cancel_queued`; `_check_boundary` stops new work at safe boundaries. Integration tests cover all three states.
+  > **Implementation:** `src.api.server.cancel_job` submits a cancel event and signals `SchedulerWorkflow.cancel_queued`; `_check_boundary` stops new work at safe boundaries. Integration tests cover all three states.
 
 - A rule for resolving races between approval, cancellation, deadline expiry, and step completion.
 
@@ -217,7 +217,7 @@ You must reproduce the following scenarios:
 
 5. Approval, cancellation, and step completion occur almost simultaneously: the outcome follows your documented race-resolution rule.
 
-   > **Implementation:** E5, E7, and literal three-way race E8 use barriers. Race integration tests assert the documented rule before and after publication.
+   > **Implementation:** E5 races two requests with publication release. E7 crosses the deadline during publication. E8 races the first decision and cancellation near expiry. Race integration tests assert the documented rule before and after publication.
 
 6. The worker restarts while waiting: the wait state, deadline, and correlation are preserved.
 
@@ -245,7 +245,7 @@ You must measure:
 
 - Time until processing actually stops after cancellation.
 
-  > **Implementation:** `run_events.py` measures cancel-to-stop and cancel-to-terminal distributions, stored in `events_results.json` and rendered in `report/REPORT.md`.
+  > **Implementation:** `run_events.py` matches HTTP receipt with the final agent Activity finish and the persisted cancellation separately. See `report/measurements/literature_summary/events_results.json` and the event results in `report/REPORT.md`.
 
 ## Part 3. Backpressure and Fair Scheduling
 
@@ -291,7 +291,7 @@ You must run three phases: steady load below processing capacity, a burst above 
 
 For each policy, you must perform at least three runs with identical parameters and recorded random seeds. You must choose a workload large enough to collect sufficient completed jobs for each class and user to calculate distributions. You must report the absolute number of observations alongside p95.
 
-> **Implementation:** `make exp-load` runs FIFO/fair for seeds 1, 2, and 3 with identical per-seed workloads/limits. Each run completes 200 jobs with at least 20 observations per user/class. `metrics.compute_metrics` emits `n`, p50, p95, max; `report_gen.load_tables` prints `n` beside p95.
+> **Implementation:** The [paired load experiment](README.md#fair-scheduling-and-fifo) runs FIFO and round robin for seeds 1, 2 and 3 with identical workloads and limits. Each run completes 200 jobs with at least 20 observations per user and class. `report_gen.load_tables` prints the sample count beside p95.
 
 ### Metrics
 
@@ -300,10 +300,10 @@ You must collect and explain the following metrics:
 | Metric | What it shows | Implementation and reporting |
 | --- | --- | --- |
 | p50/p95 waiting time by user and job class | How scheduling affects different groups of jobs. | `metrics.compute_metrics` produces per-group distributions with sample counts; `report_gen.load_tables` renders them. |
-| Maximum waiting time and age of the oldest queued job | Whether there are signs of starvation. | Job timestamps provide `wait_max`; `/load` snapshots use `SchedulerWorkflow.get_load.oldest_queued_age` and write CSV. |
+| Maximum waiting time and age of the oldest queued job | Whether there are signs of starvation. | Job timestamps provide `wait_max`; `/load` snapshots use `SchedulerWorkflow.get_load().oldest_queued_age_seconds` and write CSV. |
 | Completed jobs per second | Processing throughput. | `metrics.compute_metrics` calculates throughput from creation/completion timestamps. |
 | Queue length and active steps over time | How the system limits workload and recovers. | `run_load.run_once` samples `/load` into CSV with queued/running/waiting/active counters and continuously checks limits. |
-| Rejected jobs and jobs whose deadlines have expired | The cost of your chosen overload policy. | The driver counts HTTP 429; `compute_metrics` counts `REJECTED`/`TIMED_OUT`. The queue-limit run records 32 rejected of 40. |
+| Rejected jobs and jobs whose deadlines have expired | The cost of your chosen overload policy. | The driver counts HTTP 429; `compute_metrics` counts `REJECTED`/`TIMED_OUT`. The queue-limit run records the exact rejection count in `rejection_results.json`. |
 | Share of processed work by user | Whether resource allocation matches the configured quotas or weights. | `JobRegistry.record_work`, `read_work_totals`, and `compute_metrics` calculate per-user Activity-time shares, including during saturation. |
 
 Fair scheduling does not have to improve every metric. You must explain the trade-offs between throughput, latency, priorities, and user isolation.
@@ -316,7 +316,7 @@ You must submit:
 
 1. Source code with pinned dependencies and infrastructure configuration.
 
-   > **Implementation:** `src/`; exact versions in `requirements.txt`/`pyproject.toml`; `Dockerfile`, `docker-compose.yml`, and `scripts/docker_stack.sh`.
+   > **Implementation:** The source is in `src/`. `requirements.txt` pins the dependencies. `Dockerfile` and `docker-compose.yml` define the runtime.
 
 2. A README explaining your stack choice, component architecture, state model, and setup instructions.
 
@@ -324,11 +324,11 @@ You must submit:
 
 3. Commands or scripts to reproduce failures, duplicate event delivery, and load.
 
-   > **Implementation:** `Makefile` targets invoke `experiments/run_failures.py`, `run_events.py`, `run_load.py`, and `run_real_llm.py`; Docker equivalents are provided.
+   > **Implementation:** The [reproduction commands](README.md#test-and-reproduce) use the Compose runner for recovery, event delivery, scheduling and live reviews.
 
 4. Automated checks for key guarantees: idempotency, recovery, terminal states, cancellation, and concurrency limits.
 
-   > **Implementation:** Unit/literature tests and 57 integration tests cover idempotency, outbox recovery, terminal states, cancellation/races, deadlines, admission, rollovers, fairness, and concurrency. `tests/run_integration_suite.py` boots an isolated stack and verifies cleanup.
+   > **Implementation:** Tests in `tests/unit/` and `tests/integration/` cover idempotency, outbox recovery, terminal states, cancellation/races, deadlines, admission, rollovers, fairness, and concurrency. `tests/run_integration_suite.py` boots an isolated stack and verifies cleanup.
 
 5. A report containing environment details, raw measurements, tables or charts, and an explanation of the results.
 
@@ -344,7 +344,7 @@ You must include everything in a Git repository. In your report, you must also a
 
 - What happens if a failure occurs between a state update and publication of the next event?
 
-  > **Implementation/answer:** Temporal records commands/history and replays an interrupted Workflow Task. For API-to-Workflow delivery, `register_event` transactionally stores a pending outbox row and `_replay_outbox/_relay_once` retries it.
+  > **Implementation/answer:** Temporal records commands/history and replays an interrupted Workflow Task. For API-to-Workflow delivery, `register_event` transactionally stores a pending outbox row and `_outbox_relay/_relay_once` retries it.
 
 - Which operations may be repeated, and how do you limit the consequences of retries?
 
@@ -369,7 +369,7 @@ You must include everything in a Git repository. In your report, you must also a
 | Recovery and idempotency | 30 | You reproduce failures, demonstrate job resumption, and ensure that redelivery does not duplicate a logical publication. | `run_failures.py`, unique publication insertion, restart/lost-ack scenarios, measurements, and validator assertions. |
 | Event-driven lifecycle | 25 | You demonstrate external events, deadlines, cancellation, duplicate handling, and the documented race-resolution rules. | `run_events.py`, Signal/outbox code, and integration tests for approval, deadlines, cancellation, duplicates, races, restart, and terminal immutability. |
 | Backpressure and scheduling | 25 | You bound resource use and admission, implement a fair policy, and compare it with FIFO. | Scheduler limit/admission/picker code; six seeded FIFO/fair runs; rejection, contention, sustained, and imbalanced-overload experiments. |
-| Reproducibility and analysis | 20 | You provide working setup instructions, reproducible scenarios, and measurements that support your conclusions and stated limitations. | Make/Docker commands, pinned environment, raw measurements, generated report tables, real-model evidence, and `experiments.validate_results`. |
+| Reproducibility and analysis | 20 | You provide working setup instructions, reproducible scenarios, and measurements that support your conclusions and stated limitations. | Docker Compose commands, pinned environment, raw measurements, generated report tables, real-model evidence, and `experiments.validate_results`. |
 | **Total** | **100** | | |
 
 ## Useful Links

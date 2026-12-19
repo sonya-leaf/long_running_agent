@@ -8,3 +8,8 @@ report
 .ruff_cache
 .env
 .env.*
+.DS_Store
+.vscode
+.idea
+*.log
+*.db*

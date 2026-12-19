@@ -2,81 +2,91 @@
   "rejection": {
     "overall": {
       "n": 40,
-      "wait_p50": 0.13050198554992676,
-      "wait_p95": 0.4371226429939269,
-      "max_wait": 0.5330381393432617,
-      "complete_p50": 1.3717464208602905,
-      "complete_p95": 1.6352438688278197,
-      "rejected": 32,
+      "wait_p50": 0.11897397041320801,
+      "wait_p95": 0.2902565479278564,
+      "max_wait": 0.34571099281311035,
+      "complete_p50": 1.8824830055236816,
+      "complete_p95": 2.4344515323638913,
+      "rejected": 31,
       "expired": 0,
       "cancelled": 0,
-      "succeeded": 8,
-      "completed": 8,
-      "throughput_per_s": 2.276490661888228
+      "succeeded": 9,
+      "completed": 9,
+      "throughput_per_s": 1.6944946874578326
     },
     "by_group": {
       "user0:short": {
-        "n_wait": 2,
-        "wait_p50": 0.08953487873077393,
-        "wait_p95": 0.10572050809860228,
-        "wait_max": 0.10751891136169434,
-        "n_complete": 2,
-        "complete_p50": 1.273755431175232,
-        "complete_p95": 1.3734219193458557,
-        "complete_max": 1.3844959735870361
+        "n_wait": 3,
+        "wait_p50": 0.1009068489074707,
+        "wait_p95": 0.3212305784225464,
+        "wait_max": 0.34571099281311035,
+        "n_complete": 3,
+        "complete_p50": 1.8824830055236816,
+        "complete_p95": 2.4525187253952025,
+        "complete_max": 2.5158560276031494
       },
       "user1:short": {
-        "n_wait": 4,
-        "wait_p50": 0.2062394618988037,
-        "wait_p95": 0.4919314980506896,
-        "wait_max": 0.5330381393432617,
-        "n_complete": 4,
-        "complete_p50": 1.4060319662094116,
-        "complete_p95": 1.6912982702255248,
-        "complete_max": 1.7333390712738037
+        "n_wait": 2,
+        "wait_p50": 0.12238061428070068,
+        "wait_p95": 0.17191704511642455,
+        "wait_max": 0.17742109298706055,
+        "n_complete": 2,
+        "complete_p50": 1.7966845035552979,
+        "complete_p95": 1.868984627723694,
+        "complete_max": 1.8770179748535156
       },
       "user2:short": {
-        "n_wait": 2,
-        "wait_p50": 0.15302789211273193,
-        "wait_p95": 0.20333701372146606,
-        "wait_max": 0.20892691612243652,
-        "n_complete": 2,
-        "complete_p50": 1.3527404069900513,
-        "complete_p95": 1.4028304457664489,
-        "complete_max": 1.4083960056304932
+        "n_wait": 4,
+        "wait_p50": 0.1355799436569214,
+        "wait_p95": 0.19884153604507443,
+        "wait_max": 0.20707488059997559,
+        "n_complete": 4,
+        "complete_p50": 1.9644824266433716,
+        "complete_p95": 2.268366003036499,
+        "complete_max": 2.312344789505005
       }
     },
     "completed_job_share_by_user": {
-      "user0": 0.25,
-      "user1": 0.5,
-      "user2": 0.25
+      "user0": 0.333,
+      "user1": 0.222,
+      "user2": 0.444
     },
     "processed_work_share_by_user": {
-      "user0": 0.248,
-      "user1": 0.502,
-      "user2": 0.249
+      "user0": 0.306,
+      "user1": 0.228,
+      "user2": 0.465
     },
+    "offer_delay_p95": 0.0067,
+    "admission_latency_p95": 6.42116,
+    "max_in_flight": 64,
+    "http_retries": 0,
     "policy": "fifo",
     "application_scenario": "literature_summary",
     "seed": 1,
+    "max_concurrency": 4,
+    "max_per_user": 2,
+    "queue_limit": 4,
+    "stream_sha256": "e237d1a5ab04fb780ee75f930f1f0294104f90b21fe74e4105d8a8c9a2bead31",
+    "jobs_file": "jobs_rejection.csv",
     "tenants": [
       "user0",
       "user1",
       "user2"
     ],
-    "rollover_count": 0,
-    "rejected_api_429": 32,
+    "rollover_count": 1,
+    "rejected_api_429": 31,
     "concurrency_violations": [],
     "snapshot_file": "snapshots_rejection.csv",
     "max_queue_len": 0.0,
     "max_oldest_queued_age": 0.0,
     "processed_work_seconds_by_user": {
-      "user0": 0.376,
-      "user1": 0.761,
-      "user2": 0.377
+      "user0": 0.61,
+      "user1": 0.454,
+      "user2": 0.927
     },
     "during_overload_work_share_by_user": null,
     "during_overload_running_total": 0,
+    "during_overload_work_seconds_by_user": {},
     "scenario": "rejection"
   }
 }

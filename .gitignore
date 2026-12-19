@@ -24,10 +24,6 @@ htmlcov/
 .nessy/
 .DS_Store
 
-# Local Docker launcher markers
-.tclaude-docker.req
-.tclaude-docker.status
-
 # Harness runtime state
 data/
 *.db
@@ -36,3 +32,9 @@ data/
 *.db-wal
 *.sqlite3
 *.log
+
+.env.*
+!.env.example
+
+# Unfinished experiment batches
+report/measurements/**/.staging-*/

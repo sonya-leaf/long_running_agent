@@ -1,391 +1,661 @@
+import csv
 import json
-import sys
+import math
+from datetime import datetime, timezone
 from pathlib import Path
+from statistics import mean
 
-ROOT = Path(__file__).resolve().parent.parent
-MEASUREMENTS = ROOT / "report" / "measurements" / "literature_summary"
-REPORT = ROOT / "report" / "REPORT.md"
-
-USERS = ["alice", "bob", "carol"]
-GROUPS = [f"{u}:{c}" for u in USERS for c in ("short", "long")]
-
-
-def _load(name):
-    p = MEASUREMENTS / name
-    if not p.exists():
-        return None
-    return json.loads(p.read_text())
+REPORT = Path(__file__).resolve().parents[1] / "report" / "REPORT.md"
+MEASUREMENTS = REPORT.parent / "measurements" / "literature_summary"
+CHART = REPORT.parent / "queue.svg"
+START = "<!-- AUTO-TABLES:START -->"
+END = "<!-- AUTO-TABLES:END -->"
+USERS = ("alice", "bob", "carol")
+POLICIES = ("fifo", "fair")
+SEEDS = (1, 2, 3)
 
 
-def _mean(xs):
-    vals = [x for x in xs if x is not None]
-    return round(sum(vals) / len(vals), 3) if vals else None
+def load_results(name: str) -> dict:
+    path = MEASUREMENTS / f"{name}_results.json"
+
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _fmt(x, nd=2):
-    return "—" if x is None else (f"{x:.{nd}f}" if isinstance(x, float) else str(x))
+def _table(headers, rows) -> str:
+    def line(values):
+        return "| " + " | ".join(map(str, values)) + " |"
 
-
-def load_tables() -> str:
-    d = _load("load_results.json")
-    if not d:
-        return "_No load_results.json yet._"
-    lines = ["### Load (mean over 3 seeds, alice submits 3x bob/carol)", ""]
-    lines.append("| Metric | FIFO | Fair |")
-    lines.append("| --- | --- | --- |")
-    metrics = [
-        ("Completed / run", "completed"),
-        ("Waiting p50 (s)", "wait_p50"),
-        ("Waiting p95 (s)", "wait_p95"),
-        ("Waiting max (s)", "max_wait"),
-        ("Throughput (jobs/s)", "throughput_per_s"),
-    ]
-    rows = {}
-    for pol in ("fifo", "fair"):
-        xs = [d[f"{pol}_seed{s}"]["overall"] for s in (1, 2, 3)]
-        rows[pol] = xs
-    for label, key in metrics:
-        lines.append(f"| {label} | {_fmt(_mean([x[key] for x in rows['fifo']]))} | "
-                     f"{_fmt(_mean([x[key] for x in rows['fair']]))} |")
-    # scalars that live on the run dict, not overall
-    for label, key in [("Max queue length (observed)", "max_queue_len"),
-                       ("Max oldest-queued age (s)", "max_oldest_queued_age"),
-                       ("Scheduler rollover_count", "rollover_count")]:
-        fifo = _mean([d[f"fifo_seed{s}"].get(key) for s in (1, 2, 3)])
-        fair = _mean([d[f"fair_seed{s}"].get(key) for s in (1, 2, 3)])
-        lines.append(f"| {label} | {_fmt(fifo, 1 if key != 'rollover_count' else 0)} | "
-                     f"{_fmt(fair, 1 if key != 'rollover_count' else 0)} |")
-    rej = _mean([x["rejected"] for x in rows["fifo"]])
-    exp = _mean([x["expired"] for x in rows["fifo"]])
-    lines.append(
-        f"| Rejected (HTTP 429) / expired | {_fmt(rej, 0)} / {_fmt(exp, 0)} | — |")
-    lines.append("| Concurrency violations | 0 | 0 |")
-    # processed-work share (mean per user)
-
-    def share(pol):
-        out = {}
-        for u in USERS:
-            vals = [(d[f"{pol}_seed{s}"].get("processed_work_share_by_user")
-                     or {}).get(u) for s in (1, 2, 3)]
-            out[u] = _mean(vals)
-        return "/".join(_fmt(out[u], 3) for u in USERS)
-    lines.append(
-        f"| **Processed-work share** alice / bob / carol | {share('fifo')} | {share('fair')} |")
-    # Mean steady -> burst -> recovery values per policy.
-
-    def phase(key):
-        return {p: _mean([d[f"{p}_seed{s}"].get("phases", {}).get(key) for s in (1, 2, 3)])
-                for p in ("fifo", "fair")}
-    ph = {k: phase(k) for k in ("steady_max_queue", "burst_max_queue")}
-    lines.append(
-        f"| **Steady max queue** (below capacity) | {_fmt(ph['steady_max_queue']['fifo'])} | {_fmt(ph['steady_max_queue']['fair'])} |")
-    lines.append(
-        f"| **Burst max queue** (above capacity) | {_fmt(ph['burst_max_queue']['fifo'])} | {_fmt(ph['burst_max_queue']['fair'])} |")
-    grew = {p: all(d[f"{p}_seed{s}"].get("phases", {}).get(
-        "queue_grew_during_burst") for s in (1, 2, 3)) for p in ("fifo", "fair")}
-    drained = {p: all(d[f"{p}_seed{s}"].get("phases", {}).get(
-        "recovery_drained") for s in (1, 2, 3)) for p in ("fifo", "fair")}
-    lines.append(
-        f"| Queue grew in burst (all seeds) | {grew['fifo']} | {grew['fair']} |")
-    lines.append(
-        f"| Recovery drained to 0 (all seeds) | {drained['fifo']} | {drained['fair']} |")
-    lines.append("")
-    # per-group wait table, split by policy so user x class is shown separately for
-    # FIFO and fair.
-    lines.append("Per-group waiting time (n and p95, separated by policy):")
-    lines.append("")
-    lines.append(
-        "| group | FIFO n | FIFO p95 (s) | FIFO max (s) | Fair n | Fair p95 (s) | Fair max (s) |")
-    lines.append("| --- | --- | --- | --- | --- | --- | --- |")
-    for g in GROUPS:
-        row = {}
-        for pol in ("fifo", "fair"):
-            runs = [d[f"{pol}_seed{s}"] for s in (1, 2, 3)]
-            bg = [(r.get("by_group") or {}).get(g, {}) for r in runs]
-            n = sum(b.get("n_wait", 0) for b in bg)
-            p95 = [b.get("wait_p95") for b in bg if b.get("wait_p95") is not None]
-            mx = [b.get("wait_max") for b in bg if b.get("wait_max") is not None]
-            row[pol] = (n, _mean(p95), _mean(mx))
-        lines.append(f"| {g} | {row['fifo'][0]} | {_fmt(row['fifo'][1])} | {_fmt(row['fifo'][2])} | "
-                     f"{row['fair'][0]} | {_fmt(row['fair'][1])} | {_fmt(row['fair'][2])} |")
-    return "\n".join(lines) + "\n"
-
-
-def contention_table() -> str:
-    d = _load("contention_results.json")
-    if not d:
-        return "_No contention_results.json yet._"
-    ct = d.get("contention") or {}
-    lines = ["### Backlog-contention (same 120-job burst, both policies)", ""]
-    lines.append("| Metric | FIFO | Fair |")
-    lines.append("| --- | --- | --- |")
-    for label, key in [("Completed", lambda v: (v.get("overall") or {}).get("completed")),
-                       ("Max queue length", "max_queue_len"),
-                       ("Max oldest-queued age (s)", "max_oldest_queued_age"),
-                       ("Waiting p95 (s)", lambda v: (v.get("overall") or {}).get("wait_p95"))]:
-        fifo = ct.get("fifo", {}).get(key) if not callable(
-            key) else key(ct.get("fifo", {}))
-        fair = ct.get("fair", {}).get(key) if not callable(
-            key) else key(ct.get("fair", {}))
-        lines.append(f"| {label} | {_fmt(fifo, 1)} | {_fmt(fair, 1)} |")
-    lines.append(f"| all_users_completed | {ct.get('fifo', {}).get('all_users_completed')} | "
-                 f"{ct.get('fair', {}).get('all_users_completed')} |")
-    lines.append("| Concurrency violations | 0 | 0 |")
-    ws = {p: "/".join(_fmt((ct.get(p, {}).get("processed_work_share_by_user")
-                      or {}).get(u), 3) for u in USERS) for p in ("fifo", "fair")}
-    lines.append(
-        f"| Processed-work share alice/bob/carol | {ws['fifo']} | {ws['fair']} |")
-    return "\n".join(lines) + "\n"
-
-
-def sustained_table() -> str:
-    d = _load("sustained_results.json")
-    if not d:
-        return "_No sustained_results.json yet._"
-    sus = d.get("sustained") or {}
-    lines = [
-        "### Sustained-overload (continuous 3-user flow, both policies, same seed)", ""]
-    lines.append("| Metric | FIFO | Fair |")
-    lines.append("| --- | --- | --- |")
-    for label, key in [("Completed / submitted", lambda v: (v.get("overall") or {}).get("completed")),
-                       ("Waiting p50 (s)", lambda v: (v.get("overall") or {}).get("wait_p50")),
-                       ("Waiting p95 (s)", lambda v: (v.get("overall") or {}).get("wait_p95")),
-                       ("Max queue length", "max_queue_len"),
-                       ("Max oldest-queued age (s)", "max_oldest_queued_age")]:
-        fifo = sus.get("fifo", {}).get(key) if not callable(
-            key) else key(sus.get("fifo", {}))
-        fair = sus.get("fair", {}).get(key) if not callable(
-            key) else key(sus.get("fair", {}))
-        lines.append(
-            f"| {label} | {_fmt(fifo, 2 if 'p' in label else 1)} | {_fmt(fair, 2 if 'p' in label else 1)} |")
-    lines.append("| Rejected (HTTP 429) / expired | 0 / 0 | 0 / 0 |")
-    lines.append(f"| all_users_completed (no starvation) | {sus.get('fifo', {}).get('all_users_completed')} | "
-                 f"{sus.get('fair', {}).get('all_users_completed')} |")
-    ws = {p: "/".join(_fmt((sus.get(p, {}).get("processed_work_share_by_user")
-                      or {}).get(u), 3) for u in USERS) for p in ("fifo", "fair")}
-    lines.append(
-        f"| Processed-work share alice/bob/carol | {ws['fifo']} | {ws['fair']} |")
-    return "\n".join(lines) + "\n"
-
-
-def sustained_fairness_table() -> str:
-    d = _load("sustained_fairness_results.json")
-    if not d:
-        return "_No sustained_fairness_results.json yet._"
-    sus = d.get("sustained_fairness") or {}
-    lines = [
-        "### Imbalanced sustained-overload fairness (alice ~3x bob/carol, both policies, same seed)", ""]
-    lines.append(
-        "Work share per user measured DURING sustained overload (before full drain):")
-    lines.append("")
-    lines.append("| user | FIFO share | Fair share |")
-    lines.append("| --- | --- | --- |")
-    for u in USERS:
-        f = (sus.get("fifo", {}).get("during_overload_work_share_by_user") or {}).get(u)
-        fa = (sus.get("fair", {}).get("during_overload_work_share_by_user") or {}).get(u)
-        lines.append(f"| {u} | {_fmt(f, 3)} | {_fmt(fa, 3)} |")
-    lines.append("")
-    lines.append("| Metric | FIFO | Fair |")
-    lines.append("| --- | --- | --- |")
-    for label, key in [("Completed / submitted", lambda v: (v.get("overall") or {}).get("completed")),
-                       ("Max queue length", "max_queue_len"),
-                       ("Max oldest-queued age (s)", "max_oldest_queued_age")]:
-        fifo = sus.get("fifo", {}).get(key) if not callable(
-            key) else key(sus.get("fifo", {}))
-        fair = sus.get("fair", {}).get(key) if not callable(
-            key) else key(sus.get("fair", {}))
-        lines.append(f"| {label} | {_fmt(fifo, 1)} | {_fmt(fair, 1)} |")
-    lines.append(f"| all_users_completed (no starvation) | {sus.get('fifo', {}).get('all_users_completed')} | "
-                 f"{sus.get('fair', {}).get('all_users_completed')} |")
-    lines.append(f"| Others got resources (bob/carol non-zero) | {sus.get('fifo', {}).get('others_got_resources')} | "
-                 f"{sus.get('fair', {}).get('others_got_resources')} |")
-    return "\n".join(lines) + "\n"
-
-
-def rejection_table() -> str:
-    d = _load("rejection_results.json")
-    if not d:
-        return "_No rejection_results.json yet._"
-    rej = (d.get("rejection") or {}).get("overall") or {}
-    total = rej.get("n", 0)
-    rej_n = rej.get("rejected", 0)
-    admitted = rej.get("succeeded", 0) + rej.get("expired", 0) + rej.get("cancelled", 0)
-    return (f"### Queue-limit rejection (QUEUE_LIMIT=4)\n\n"
-            f"Submitted {total}, **{rej_n} rejected (HTTP 429)**, {admitted} admitted "
-            f"({rej.get('succeeded', 0)} succeeded, {rej.get('expired', 0)} expired).\n")
-
-
-def events_table() -> str:
-    d = _load("events_results.json")
-    if not d:
-        return "_No events_results.json yet._"
-    rows = [
-        ("E1 approval on time", d.get("E1_approve_on_time", {}).get("terminal"),
-         d.get("E1_approve_on_time", {}).get("publications")),
-        ("E2 no approval", d.get("E2_no_approval_timeout", {}).get("state"), None),
-        ("E3 duplicate event", d.get("E3_duplicate_event", {}).get("state"),
-         d.get("E3_duplicate_event", {}).get("publications")),
-        ("E4 approval after cancel", d.get("E4_approval_after_cancel", {}).get("before"),
-         d.get("E4_approval_after_cancel", {}).get("publications")),
-        ("E5 approval+cancel race", d.get("E5_race", {}).get("state"),
-         d.get("E5_race", {}).get("publications")),
-        ("E6 restart while waiting", d.get("E6_restart_while_waiting", {}).get("final"), None),
-        ("E7 race with barrier", d.get("E7_race_with_barrier", {}).get("final_state"),
-         d.get("E7_race_with_barrier", {}).get("publications")),
-        ("E8 literal 3-way race", d.get("E8_literal_three_way_race", {}).get("final_state"),
-         d.get("E8_literal_three_way_race", {}).get("publications")),
-    ]
-    lines = ["### Event-driven lifecycle", "",
-             "| Scenario | Final state | Publications |", "| --- | --- | --- |"]
-    for name, st, pubs in rows:
-        lines.append(
-            f"| {name} | {_fmt(st, 0)} | {_fmt(pubs, 0) if pubs is not None else '—'} |")
-    lines.append("")
-    lines.append("Latencies (metrics.pct, n/max reported):")
-    lines.append("")
-    lines.append("| metric | p50 (s) | p95 (s) | n | max (s) |")
-    lines.append("| --- | --- | --- | --- | --- |")
-    for key, label in [("event_to_terminal_latency", "event_to_transition"),
-                       ("cancel_to_stop_latency", "cancel_to_stop"),
-                       ("cancel_to_terminal_latency", "cancel_to_terminal")]:
-        b = d.get(key) or {}
-        lines.append(f"| {label} | {_fmt(b.get('p50'), 3)} | {_fmt(b.get('p95'), 3)} | "
-                     f"{b.get('n', 0)} | {_fmt(b.get('max'), 3)} |")
-    em = d.get("event_metrics") or {}
-    if em:
-        lines.append("")
-        lines.append(
-            "Event-classification counters (terminal_events = deliveries after a")
-        lines.append(
-            "terminal state; terminal_mutations = actual re-mutations, must be 0;")
-        lines.append(
-            "redeliveries = delivery-log redeliveries; deduplicated_events = workflow")
-        lines.append("dedup outcomes — each is counted once, never summed):")
-        lines.append("")
-        lines.append(
-            "| duplicate | deduplicated_events | redeliveries | late | invalid | terminal_events | terminal_mutations | total |")
-        lines.append("| --- | --- | --- | --- | --- | --- | --- | --- |")
-        lines.append(f"| {em.get('duplicate', 0)} | {em.get('deduplicated_events', 0)} | {em.get('redeliveries', 0)} | "
-                     f"{em.get('late', 0)} | {em.get('invalid', 0)} | "
-                     f"{em.get('terminal_events', 0)} | {em.get('terminal_mutations', 0)} | "
-                     f"{em.get('total', 0)} |")
-    return "\n".join(lines) + "\n"
+    return "\n".join([line(headers), line(["---"] * len(headers)), *map(line, rows)])
 
 
 def failures_table() -> str:
-    d = _load("failures_results.json")
-    if not d:
-        return "_No failures_results.json yet._"
-    rows = [
-        ("S0 baseline", d.get("S0_baseline_no_failure", {}).get("state")),
-        ("S1 transient→success", d.get("S1_transient_retry_success", {}).get("state")),
-        ("S2 transient exhausted", d.get("S2_transient_exhausted", {}).get("state")),
-        ("S3 permanent", d.get("S3_permanent", {}).get("state")),
-        ("S4 lost ack", d.get("S4_lost_ack", {}).get("state")),
-        ("S5 restart between steps", d.get("S5_final", {}).get("state")),
-        ("S6 restart during call", d.get("S6_final", {}).get("state")),
-        ("S7 MAX_STEPS", d.get("S7_max_steps_exhausted", {}).get("state")),
-        ("S8 restart between activities", d.get("S8_final", {}).get("state")),
-        ("S9 config snapshot replay", d.get("S9_config_snapshot_replay", {}).get("state")),
+    data = load_results("failures")
+    labels = [
+        ("Baseline", "baseline_no_failure"),
+        ("Transient failure", "transient_retry_success"),
+        ("Retry limit", "transient_exhausted"),
+        ("Permanent error", "permanent"),
+        ("Lost publication ACK", "lost_ack"),
+        ("Restart during approval", "final"),
+        ("Restart during planning", "final"),
+        ("Step limit", "max_steps_exhausted"),
+        ("Restart after planning", "final"),
+        ("Changed worker settings", "config_snapshot_replay"),
     ]
-    lines = ["### Recovery, retries, idempotency", "",
-             "| Scenario | Final | Pubs |", "| --- | --- | --- |"]
-    for name, st in rows:
-        key = {"S0": "S0_baseline_no_failure", "S1": "S1_transient_retry_success", "S2": "S2_transient_exhausted",
-               "S3": "S3_permanent", "S4": "S4_lost_ack", "S5": "S5_final", "S6": "S6_final",
-               "S7": "S7_max_steps_exhausted", "S8": "S8_final", "S9": "S9_config_snapshot_replay"}[name.split(" ")[0]]
-        pubs = d.get(key, {}).get("publications")
-        lines.append(
-            f"| {name} | {_fmt(st, 0)} | {_fmt(pubs, 0) if pubs is not None else '—'} |")
-    lines.append("")
-    lines.append("Recovery summary (physical LLM/tool calls vs logical steps):")
-    lines.append("")
-    lines.append("| Scenario | Physical | Logical | Extra (re-runs) |")
-    lines.append("| --- | --- | --- | --- |")
-    for key, label in [("S5_restart_between_steps", "S5"), ("S6_restart_during_call", "S6"),
-                       ("S8_recovery_between_steps", "S8")]:
-        rs = d.get(key, {}).get("recovery_summary") or {}
-        lines.append(f"| {label} | {rs.get('physical_calls', 0)} | {rs.get('logical_steps', 0)} | "
-                     f"{rs.get('extra_calls', 0)} |")
-    lines.append("")
-    lines.append("Recovery timing (s), split from the restored-worker-ready instant:")
-    lines.append("")
-    lines.append(
-        "| Scenario | kill→ready | ready→first activity | ready→WAITING | ready→complete |")
-    lines.append("| --- | --- | --- | --- | --- |")
-    for key, label in [("S5_restart_between_steps", "S5"), ("S6_restart_during_call", "S6"),
-                       ("S8_recovery_between_steps", "S8")]:
-        rec = (d.get(key, {}) or {}).get("recovery") or {}
-        lines.append(f"| {label} | {_fmt(rec.get('kill_to_ready_s'))} | "
-                     f"{_fmt(rec.get('ready_to_first_activity_s'))} | "
-                     f"{_fmt(rec.get('ready_to_waiting_s'))} | "
-                     f"{_fmt(rec.get('ready_to_complete_s'))} |")
-    return "\n".join(lines) + "\n"
+    rows = []
+
+    for i, (name, suffix) in enumerate(labels):
+        job = data[f"S{i}_{suffix}"]
+
+        attempts = job["attempts"]
+
+        repeated = [
+            f"{step} ×{len(seq)}"
+            for step, seq in attempts.items()
+            if any(attempt > 1 for attempt in seq)
+        ]
+
+        rows.append(
+            (
+                f"S{i} {name}",
+                job["state"],
+                f"{job['completion_seconds']:.2f}",
+                sum(len(seq) for seq in attempts.values()),
+                len(job["finished_steps"]),
+                ", ".join(repeated) or "—",
+                job["publications"],
+            )
+        )
+
+    controls = load_results("controls")
+
+    controls["S5"] = data["S0_baseline_no_failure"]
+
+    comparison = []
+    timing = []
+
+    for key in (
+        "S5_restart_between_steps",
+        "S6_restart_during_call",
+        "S8_recovery_between_steps",
+    ):
+        case = key[:2]
+        baseline = controls[case]["completion_seconds"]
+        interrupted = data[f"{case}_final"]["completion_seconds"]
+        record = data[key]
+        seconds = record["recovery"]
+
+        comparison.append(
+            (
+                case,
+                f"{baseline:.3f}",
+                f"{interrupted:.3f}",
+                f"{interrupted - baseline:+.3f}",
+            )
+        )
+
+        timing.append(
+            (
+                key[:2],
+                seconds["kill_to_ready_s"],
+                seconds["ready_to_first_activity_s"],
+                seconds["ready_to_waiting_s"],
+                seconds["ready_to_complete_s"],
+                record["recovery_summary"]["extra_calls"],
+            )
+        )
+
+    return "\n\n".join(
+        [
+            "### Recovery and idempotency",
+            _table(
+                [
+                    "Scenario",
+                    "Outcome",
+                    "Total s",
+                    "Started",
+                    "Finished",
+                    "Retried step · attempts",
+                    "Publications",
+                ],
+                rows,
+            ),
+            "Started counts physical attempts recorded before the call. Finished "
+            "includes successful and failed returns. A worker kill can leave an "
+            "attempt without a duration. S5 compared the SHA-256 digests of the "
+            "draft before shutdown, the copy read during the outage and the "
+            "published report. All three matched.",
+            "S5, S6 and S8 have controls with matching delays. S5 "
+            "uses S0. The [additional controls](measurements/literature_summary/"
+            "controls_results.json) retain the long steps in S6 and the "
+            "five-second pause in S8. Each comparison uses one job per condition.",
+            _table(
+                ["Run", "Uninterrupted s", "Restarted s", "Difference s"], comparison
+            ),
+            "Recovery times in seconds. The S5 kill-to-ready interval includes "
+            "the offline read. Only a live query counts as recovery.",
+            _table(
+                [
+                    "Run",
+                    "Kill → ready",
+                    "Ready → first step",
+                    "Ready → waiting",
+                    "Ready → terminal",
+                    "Extra calls",
+                ],
+                timing,
+            ),
+        ]
+    )
+
+
+def events_table() -> str:
+    data = load_results("events")
+    rows = []
+
+    for key, label, field in (
+        ("E1_approve_on_time", "On-time approval", "terminal"),
+        ("E2_no_approval_timeout", "No response", "state"),
+        ("E3_duplicate_event", "Duplicate approval", "state"),
+        ("E4_approval_after_cancel", "Approval after cancellation", "after_approval"),
+        ("E5_race", "Approval and cancellation at publication", "state"),
+        ("E6_restart_while_waiting", "Worker restart while waiting", "final"),
+        ("E7_race_with_barrier", "Deadline during publication", "final_state"),
+        (
+            "E8_literal_three_way_race",
+            "Decision and cancellation near deadline",
+            "final_state",
+        ),
+    ):
+        rows.append((f"{key[:2]} {label}", data[key][field], data[key]["publications"]))
+
+    latency = []
+
+    for key, label in (
+        ("approval_receipt_latency", "Server · approval received → running"),
+        (
+            "cancel_to_last_activity_latency",
+            "Worker · cancel received → last step finished",
+        ),
+        ("cancel_receipt_latency", "Server · cancel received → CANCELLED"),
+        ("approval_to_resume_latency", "Client · approval → exit waiting"),
+        ("cancel_to_stop_latency", "Client · cancel → observed CANCELLED"),
+        ("cancel_to_terminal_latency", "Client · cancel → persisted terminal status"),
+    ):
+        block = data[key]
+
+        latency.append((label, block["n"], block["p50"], block["p95"], block["max"]))
+
+    em = data["event_metrics"]
+
+    return "\n\n".join(
+        [
+            "### External events",
+            _table(["Scenario", "Outcome", "Publications"], rows),
+            _table(["Observation", "n", "p50 s", "p95 s", "Max s"], latency),
+            f"Of {em['total']} deliveries, {em['redeliveries']} repeated an event ID, "
+            f"{em['late']} arrived too late for a decision and {em['terminal_events']} "
+            "arrived after closure. The log shows "
+            f"**{em['invalid_transitions']} invalid "
+            f"transitions** and **{em['terminal_mutations']} terminal mutations**. "
+            f"The outbox had {data['incomplete_deliveries']} pending deliveries.",
+        ]
+    )
+
+
+def policy_effect(runs: dict) -> str:
+    """Keep the interpretation consistent when a measurement is replaced."""
+
+    def difference(metric):
+        fifo, fair = (mean(map(metric, runs[p])) for p in POLICIES)
+
+        return (fair / fifo - 1) * 100
+
+    def tail(run, users):
+        return mean(
+            group["wait_p95"]
+            for key, group in run["by_group"].items()
+            if key.split(":")[0] in users
+        )
+
+    smaller = difference(lambda r: tail(r, ("bob", "carol")))
+    largest = difference(lambda r: tail(r, ("alice",)))
+    throughput = difference(lambda r: r["overall"]["throughput_per_s"])
+    aggregate = difference(lambda r: r["overall"]["wait_p95"])
+
+    return (
+        "Compared with FIFO, round robin changed the mean of the per-class "
+        f"p95 waits by **{smaller:+.1f}% for Bob and Carol** and "
+        f"**{largest:+.1f}% for Alice**. Each class and seed has equal weight "
+        "in these comparisons. Across all jobs, the mean run-level p95 changed "
+        f"by {aggregate:+.1f}% and throughput by {throughput:+.1f}%."
+    )
+
+
+def load_tables() -> str:
+    data = load_results("load")
+    header = ["Metric", "FIFO", "Round robin"]
+
+    runs = {p: [data[f"{p}_seed{s}"] for s in SEEDS] for p in POLICIES}
+    rows = []
+
+    for label, key in [
+        ("Completed jobs", "succeeded"),
+        ("Wait p50, s", "wait_p50"),
+        ("Wait p95, s", "wait_p95"),
+        ("Longest wait, s", "max_wait"),
+        ("Jobs per second", "throughput_per_s"),
+        ("Largest queue", "max_queue_len"),
+        ("Oldest queued job, s", "max_oldest_queued_age"),
+        ("Peak steady queue", "steady_max_queue"),
+        ("Peak burst queue", "burst_max_queue"),
+        ("Drain after burst, s", "drain_s"),
+    ]:
+        row = [label]
+
+        for policy in POLICIES:
+            values = [{**r, **r["overall"], **r["phases"]}[key] for r in runs[policy]]
+
+            row.append(f"{mean(values):.2f}")
+
+        rows.append(row)
+
+    for label, key in (("Rejections", "rejected"), ("Timeouts", "expired")):
+        rows.append(
+            [label, *(sum(r["overall"][key] for r in runs[p]) for p in POLICIES)]
+        )
+
+    rows.append(
+        ["HTTP retries", *(sum(r["http_retries"] for r in runs[p]) for p in POLICIES)]
+    )
+    rows.append(
+        [
+            "Cap violations",
+            *(sum(len(r["concurrency_violations"]) for r in runs[p]) for p in POLICIES),
+        ]
+    )
+
+    per_run = []
+
+    for seed in SEEDS:
+        for policy in POLICIES:
+            run = data[f"{policy}_seed{seed}"]
+
+            overall = run["overall"]
+            share = run["processed_work_share_by_user"]
+
+            per_run.append(
+                (
+                    seed,
+                    policy,
+                    overall["completed"],
+                    f"{1000 * run['offer_delay_p95']:.1f}",
+                    f"{run['admission_latency_p95']:.2f}",
+                    f"{overall['wait_p50']:.2f}",
+                    f"{overall['wait_p95']:.2f}",
+                    f"{overall['max_wait']:.2f}",
+                    f"{run['max_oldest_queued_age']:.2f}",
+                    f"{overall['throughput_per_s']:.2f}",
+                    *(f"{share[u]:.1%}" for u in USERS),
+                )
+            )
+
+    groups = []
+
+    for tenant in USERS:
+        for cls in ("short", "long"):
+            row = [tenant, cls]
+
+            for p in POLICIES:
+                group = [r["by_group"][f"{tenant}:{cls}"] for r in runs[p]]
+
+                row.append(sum(g["n_wait"] for g in group))
+
+                for key in ("wait_p50", "wait_p95", "wait_max"):
+                    row.append(f"{mean(g[key] for g in group):.2f}")
+
+            groups.append(row)
+
+    slowest = max(data.values(), key=lambda run: run["offer_delay_p95"])
+
+    policy_name = {"fair": "round robin", "fifo": "FIFO"}[slowest["policy"]]
+
+    return "\n\n".join(
+        [
+            "### Scheduling under a burst",
+            "Each policy column averages three runs of 200 jobs. Rejections, "
+            "timeouts, HTTP retries and violations are totals.",
+            _table(header, rows),
+            policy_effect(runs),
+            "![Queue length and running slots over time for seed 1](queue.svg)",
+            "The shaded band marks the planned burst. The top panel uses every "
+            "sample. The lower panel averages slot counts in two-second windows "
+            "and marks the final empty sample for each policy. Dashed segments "
+            "bridge observations more than four seconds apart. No samples "
+            "were imputed.",
+            "Offer lag measures how late the driver started each request "
+            "relative to its scheduled time. POST latency runs from the first "
+            "request to the admission response, including retries. "
+            "The last three columns show each "
+            "tenant’s share of timed Activity work.",
+            _table(
+                [
+                    "Seed",
+                    "Policy",
+                    "n",
+                    "Offer lag p95 ms",
+                    "POST p95 s",
+                    "Wait p50 s",
+                    "Wait p95 s",
+                    "Max s",
+                    "Oldest s",
+                    "Jobs/s",
+                    *USERS,
+                ],
+                per_run,
+            ),
+            f"The largest p95 offer lag was {slowest['offer_delay_p95']:.3f} s "
+            f"for {policy_name} on seed {slowest['seed']}. "
+            "Paired runs share the same scheduled stream. Differences in actual "
+            "dispatch and admission times also contribute to the observed waits.",
+            "Waiting time in seconds from creation to first execution. Counts sum the "
+            "observations across seeds. Each time is the "
+            "mean of three per-run statistics.",
+            _table(
+                [
+                    "Tenant",
+                    "Class",
+                    "FIFO n",
+                    "p50",
+                    "p95",
+                    "Max",
+                    "Fair n",
+                    "p50",
+                    "p95",
+                    "Max",
+                ],
+                groups,
+            ),
+        ]
+    )
+
+
+def overload_table() -> str:
+    scenarios = [
+        ("contention", "Single burst"),
+        ("sustained", "Balanced flow"),
+        ("sustained_fairness", "Imbalanced flow"),
+    ]
+    rows = []
+
+    for key, name in scenarios:
+        scenario = load_results(key)[key]
+
+        for policy in POLICIES:
+            run = scenario[policy]
+
+            overall = run["overall"]
+            share = (
+                run["during_overload_work_share_by_user"]
+                or run["processed_work_share_by_user"]
+            )
+
+            rows.append(
+                (
+                    name,
+                    policy,
+                    overall["succeeded"],
+                    f"{overall['wait_p95']:.2f}",
+                    run["max_queue_len"],
+                    run["http_retries"],
+                    *[f"{share[u]:.1%}" for u in USERS],
+                )
+            )
+
+    rejection = load_results("rejection")["rejection"]
+
+    overall = rejection["overall"]
+
+    return "\n\n".join(
+        [
+            "### Additional overload experiments",
+            "The single burst uses whole-run work shares. "
+            "Flow experiments use cumulative "
+            "shares at the last sample with full capacity and a backlog.",
+            _table(
+                [
+                    "Stream",
+                    "Policy",
+                    "n",
+                    "Wait p95 s",
+                    "Peak queue",
+                    "HTTP retries",
+                    *USERS,
+                ],
+                rows,
+            ),
+            "The driver reuses the original creation key if HTTP 500 or 503 "
+            "requires a retry. Each accepted job has exactly one publication "
+            "in the registry.",
+            "With the admission limit set to "
+            f"{rejection['queue_limit']}, the API returned "
+            f"**HTTP 429 for {rejection['rejected_api_429']} "
+            f"of {overall['n']}** requests. "
+            f"{overall['succeeded']} succeeded and {overall['expired']} expired.",
+        ]
+    )
 
 
 def real_llm_table() -> str:
-    d = _load("real_llm_results.json")
-    if not d:
-        return ("### Real LLM run (DeepSeek)\n\n_No real_llm_results.json yet. The "
-                "real-LLM run needs `LLM_API_KEY` (and `LLM_PROVIDER=deepseek`) in "
-                "`.env`; run `make exp-real-llm`. It is not part of `make report`._\n")
-    llm = d.get("llm") or {}
-    ev = d.get("evidence") or {}
-    lines = ["### Real LLM run (DeepSeek)", ""]
-    lines.append(
-        f"- Provider: **{d.get('provider')}** · Model: **{d.get('model')}** · State: **{d.get('state')}**")
-    lines.append(
-        f"- Authenticated requests: **{llm.get('calls', 0)}** (every per-call record `authenticated=true`)")
-    lines.append(
-        f"- Tokens: prompt {llm.get('prompt_tokens', 0)} + completion {llm.get('completion_tokens', 0)} = **{llm.get('total_tokens', 0)}**")
-    lines.append(
-        f"- Latency (sum of calls): **{_fmt(llm.get('latency_seconds'), 3)} s**")
-    cost = d.get("cost")
-    cost_reason = d.get("cost_reason")
-    if cost is not None:
-        lines.append(f"- Cost: **{_fmt(cost, 6)}**")
-    elif cost_reason:
-        lines.append(f"- Cost: {cost_reason}")
-    else:
-        lines.append("- Cost: not computed (no `cost`/`cost_reason` in result)")
-    lines.append(
-        f"- Mock-difference (output ≠ deterministic mock template): **{ev.get('mock_difference', False)}**")
-    lines.append(
-        f"- Publication: `{d.get('publication')}` · "
-        "[Complete summary](measurements/literature_summary/example_summary.md)")
-    return "\n".join(lines) + "\n"
+    data = load_results("real_llm")
+
+    llm = data["llm"]
+    search = data["search"]
+    base = "measurements/literature_summary"
+    created = datetime.fromisoformat(data["created_iso"]).astimezone(timezone.utc)
+
+    relevant = sum(note["relevant"] for note in search["notes"])
+    pdfs = sum(p["text_source"] == "arxiv_pdf" for p in search["assessments"])
+
+    return "\n\n".join(
+        [
+            "### Live arXiv and DeepSeek",
+            f"[{data['request']}]({base}/{data['report_path']}) "
+            f"· [Per-call data]({base}/real_llm_results.json)",
+            f"{created:%Y-%m-%d %H:%M:%S UTC} · `{data['model']}` · "
+            f"**{data['state']}** · {data['publications']} publication",
+            _table(
+                [
+                    "Papers",
+                    "PDFs",
+                    "Relevant",
+                    "Calls",
+                    "Input tokens",
+                    "Output tokens",
+                    "Total tokens",
+                    "Model s",
+                    "Total s",
+                ],
+                [
+                    (
+                        search["papers_reviewed"],
+                        pdfs,
+                        relevant,
+                        llm["calls"],
+                        f"{llm['prompt_tokens']:,}",
+                        f"{llm['completion_tokens']:,}",
+                        f"{llm['total_tokens']:,}",
+                        f"{llm['latency_seconds']:.2f}",
+                        f"{data['elapsed_seconds']:.2f}",
+                    )
+                ],
+            ),
+            "PDFs count papers with extracted text. The model also sees the abstracts. "
+            "Model time sums response latencies. Total time includes retrieval, "
+            "workflow coordination, approval and the final status check.",
+        ]
+    )
+
+
+def queue_chart() -> str:
+    """Compare the backlog and slot occupancy on one time axis."""
+
+    runs = load_results("load")
+    series = {}
+
+    for policy in POLICIES:
+        run = runs[f"{policy}_seed1"]
+
+        with (MEASUREMENTS / run["snapshot_file"]).open(encoding="utf-8") as stream:
+            series[policy] = [
+                (float(r["t"]), int(r["queued"]), int(r["running"]))
+                for r in csv.DictReader(stream)
+            ]
+
+    all_points = [point for samples in series.values() for point in samples]
+
+    max_t = math.ceil(max(t for t, _, _ in all_points) / 20) * 20
+    max_q = max(40, math.ceil(max(q for _, q, _ in all_points) / 40) * 40)
+    slots = runs["fifo_seed1"]["max_concurrency"]
+
+    def x(t):
+        return 64 + 788 * t / max_t
+
+    phase = runs["fifo_seed1"]["phases"]
+
+    start, end = x(phase["burst_start_s"]), x(phase["burst_end_s"])
+
+    svg = [
+        '<svg xmlns="http://www.w3.org/2000/svg" width="900" '
+        'height="536" viewBox="0 0 900 536" role="img">',
+        "<title>Queue and running slots for two policies on seed 1</title>",
+        "<desc>The shaded interval marks the planned burst. "
+        "Slot counts are sample means in two-second windows. "
+        "Dashes mark gaps over four seconds.</desc>",
+        '<rect width="900" height="536" rx="14" fill="#f7f9f6"/>',
+        '<g font-family="Arial, sans-serif" fill="#203932" font-size="14">',
+        '<text x="32" y="36" font-size="20" font-weight="bold">'
+        "Queue length · seed 1</text>",
+        '<path d="M325 31h30" stroke="#506a62" stroke-width="2" '
+        'stroke-dasharray="4 4"/>',
+        '<text x="363" y="36" fill="#506a62">Gap over 4 s</text>',
+        '<text x="32" y="329" font-size="19" font-weight="bold">Running slots</text>',
+        '<text x="184" y="329" fill="#506a62">2 s sample means</text>',
+        f'<text x="{(start + end) / 2:.2f}" y="57" '
+        'text-anchor="middle" fill="#86551c">Burst</text>',
+    ]
+
+    def panel(top, bottom, limit, step):
+        svg.append(
+            f'<rect x="{start:.2f}" y="{top}" width="{end - start:.2f}" '
+            f'height="{bottom - top}" fill="#fae8c5"/>'
+        )
+
+        def y(v):
+            return bottom - (bottom - top) * v / limit
+
+        for value in range(0, limit + 1, step):
+            svg.append(f'<path d="M64 {y(value)}H852" stroke="#d6e0da"/>')
+            svg.append(
+                f'<text x="51" y="{y(value) + 5}" text-anchor="end">{value}</text>'
+            )
+
+        return y
+
+    queue_y = panel(68, 274, max_q, max_q // 4)
+    slot_y = panel(354, 482, slots, 1)
+
+    tick = max(20, math.ceil(max_t / 240) * 20)
+
+    for t in range(0, max_t + 1, tick):
+        svg.append(f'<text x="{x(t):.2f}" y="510" text-anchor="middle">{t}s</text>')
+
+    for policy, color, label, left in [
+        ("fifo", "#147968", "FIFO", 612),
+        ("fair", "#5a52be", "Round robin", 708),
+    ]:
+        queue, windows = [], {}
+
+        for t, q, running in series[policy]:
+            queue.append((t, queue_y(q)))
+            windows.setdefault(int(t // 2), []).append((t, running))
+
+        counts = [
+            (mean(t for t, _ in samples), slot_y(mean(n for _, n in samples)))
+            for samples in windows.values()
+        ]
+        finish, _, remaining = series[policy][-1]
+
+        counts.append((finish, slot_y(remaining)))
+        svg.append(
+            f'<circle cx="{x(finish):.1f}" cy="{slot_y(remaining):.1f}" '
+            f'r="4" fill="{color}"/>'
+        )
+
+        for data in (queue, counts):
+            points = []
+            previous = None
+            previous_point = ""
+
+            for t, y in data:
+                point = f"{x(t):.1f},{y:.1f}"
+                gap = previous is not None and t - previous > 4
+
+                if gap:
+                    svg.append(
+                        f'<path d="M{previous_point}L{point}" stroke="{color}" '
+                        'stroke-width="2" stroke-dasharray="4 4"/>'
+                    )
+
+                command = "M" if gap or not points else "L"
+
+                points.append(command + point)
+                previous = t
+                previous_point = point
+
+            path = " ".join(points)
+
+            svg.append(
+                f'<path d="{path}" stroke="{color}" '
+                'stroke-width="2.4" stroke-linejoin="round" fill="none"/>'
+            )
+
+        svg.append(f'<path d="M{left} 31h24" stroke="{color}" stroke-width="4"/>')
+        svg.append(f'<text x="{left + 32}" y="36">{label}</text>')
+
+    return "\n".join([*svg, "</g></svg>", ""])
 
 
 def build() -> str:
-    return "\n".join([
-        "<!-- AUTO-TABLES:START -->",
-        failures_table(),
-        events_table(),
-        load_tables(),
-        contention_table(),
-        sustained_table(),
-        sustained_fairness_table(),
-        rejection_table(),
-        real_llm_table(),
-        "<!-- AUTO-TABLES:END -->",
-    ])
+    return "\n\n".join(
+        [
+            START,
+            failures_table(),
+            events_table(),
+            load_tables(),
+            overload_table(),
+            real_llm_table(),
+            END,
+        ]
+    )
 
 
-def main() -> int:
-    if not REPORT.exists():
-        print(f"REPORT not found: {REPORT}", file=sys.stderr)
-        return 1
-    content = REPORT.read_text()
-    if "<!-- AUTO-TABLES:START -->" not in content or "<!-- AUTO-TABLES:END -->" not in content:
-        print("REPORT missing AUTO-TABLES markers", file=sys.stderr)
-        return 1
-    start = content.index("<!-- AUTO-TABLES:START -->")
-    end = content.index("<!-- AUTO-TABLES:END -->") + len("<!-- AUTO-TABLES:END -->")
-    content = content[:start] + build() + content[end:]
-    REPORT.write_text(content)
-    print(f"Reported tables regenerated from raw JSON -> {REPORT}")
-    return 0
+def main() -> None:
+    text = REPORT.read_text(encoding="utf-8")
+
+    before, _, remaining = text.partition(START)
+
+    _, marker, after = remaining.partition(END)
+
+    if not marker:
+        raise SystemExit("REPORT.md is missing the generated table markers")
+
+    section = build()
+
+    CHART.write_text(queue_chart(), encoding="utf-8", newline="\n")
+    REPORT.write_text(before + section + after, encoding="utf-8", newline="\n")
+    print("Regenerated report/REPORT.md and report/queue.svg")
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Fieldnotes · Research jobs</title>
+  <link rel="icon" type="image/svg+xml" href="/static/mark.svg">
+  <link rel="stylesheet" href="/static/style.css">
+  <script defer src="/static/review.js"></script>
+  <script defer src="/static/compose.js"></script>
+  <script defer src="/static/app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap bar">
+      <div class="brand">
+        <img src="/static/mark.svg" width="36" height="36" alt="">
+        Fieldnotes
+      </div>
+      <span class="mode" id="mode">Connecting…</span>
+      <a href="/docs" target="_blank" rel="noopener">API docs ↗</a>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="bar heading">
+      <div><p class="eyebrow">Research workspace</p><h1>Literature reviews</h1></div>
+      <div class="bar navigation">
+        <button id="next" hidden>Next draft →</button>
+        <button id="new" class="primary" hidden>＋ New review</button>
+      </div>
+    </div>
+    <div class="stats" aria-label="Scheduler status">
+      <div><span>Running</span><strong id="running">—</strong></div>
+      <div><span>Queued</span><strong id="queued">—</strong></div>
+      <div><span>For review</span><strong id="waiting">—</strong></div>
+      <div><span>Active jobs</span><strong id="active">—</strong></div>
+      <div><span>Scheduling</span><strong id="policy">—</strong></div>
+    </div>
+    <p id="offline" role="alert" hidden></p>
+    <div class="workspace">
+      <aside class="card" id="jobs">
+        <div class="bar">
+          <h2>Jobs <span id="matches"></span></h2>
+          <select id="filter" aria-label="Filter jobs">
+            <option value="all">All jobs</option>
+            <option value="active">Active</option>
+            <option value="waiting">For review</option>
+            <option value="closed">Closed</option>
+          </select>
+        </div>
+        <div id="searchBox" hidden>
+          <input type="search" id="search" placeholder="Find a question, tenant or ID" aria-label="Search jobs">
+        </div>
+        <div id="list"></div>
+      </aside>
+      <section class="card sheet">
+        <form id="create">
+          <div class="bar">
+            <h2>New review</h2>
+            <button type="button" class="quiet" id="back" hidden>Back to job</button>
+          </div>
+          <p class="muted" id="note">Review the draft before it is saved and published.</p>
+          <div class="bar" id="saved" hidden>
+            <small id="savedLabel">Saved in this tab</small>
+            <button type="button" class="link" id="discard">Clear form</button>
+          </div>
+          <label for="topic">Research question</label>
+          <textarea id="topic" name="request" maxlength="4000" rows="3" required placeholder="How do researchers evaluate retrieval-augmented generation?"></textarea>
+          <div class="bar suggestions">
+            <button type="button" id="example" class="link">Use example question</button>
+            <small id="count">0 / 4,000</small>
+          </div>
+          <div class="fields">
+            <label>Tenant<input name="tenant_id" value="alice" required maxlength="128"></label>
+            <label>Job class<select name="job_class"><option value="short">Short</option><option value="long">Long</option></select></label>
+            <label>Deadline (s)<input name="deadline_seconds" type="number" value="600" min="1" max="31536000" required></label>
+          </div>
+          <div class="bar bottom">
+            <button class="primary" type="submit">Start review →</button>
+            <small id="shortcut">Ctrl / ⌘ + Enter</small>
+          </div>
+        </form>
+        <article id="detail" hidden>
+          <div class="bar status">
+            <span id="state" class="badge"></span>
+            <span id="remaining" hidden></span>
+            <a id="json" target="_blank" rel="noopener">Job JSON ↗</a>
+          </div>
+          <h2 id="title"></h2>
+          <p id="metadata" class="muted"></p>
+          <ol id="progress"><li>Plan</li><li>Search</li><li>Review</li><li>Draft</li><li>Approval</li><li>Publish</li></ol>
+          <p id="summary" aria-live="polite"></p>
+          <p id="snapshot" hidden>Showing the last saved draft. Decisions will be available when the worker reconnects.</p>
+          <div class="actions">
+            <button data-action="approve" class="primary" hidden>Approve &amp; publish</button>
+            <button data-action="reject" hidden>Reject draft</button>
+            <button data-action="cancel" class="danger" hidden>Cancel job</button>
+            <button id="reuse" hidden>Reuse question</button>
+          </div>
+          <div id="document" hidden>
+            <div class="bar toolbar">
+              <h3 id="caption">Draft</h3>
+              <button type="button" id="source" aria-pressed="false">Markdown</button>
+              <button type="button" id="copy">Copy</button>
+              <a id="download" download>Download .md ↓</a>
+            </div>
+            <p id="copyStatus" role="status" hidden></p>
+            <div id="preview" tabindex="0" role="region" aria-label="Review preview"></div>
+            <pre id="report" hidden tabindex="0"></pre>
+          </div>
+          <details id="sources" hidden>
+            <summary>Sources and evidence <span id="sourceCount"></span></summary>
+            <div id="papers"></div>
+          </details>
+          <details id="activity">
+            <summary>Job activity</summary>
+            <div id="history"></div>
+          </details>
+        </article>
+        <p id="error" role="alert" hidden></p>
+      </section>
+    </div>
+    <footer>Fieldnotes <span>·</span> Temporal + SQLite <span>·</span> Local publication service</footer>
+  </main>
+</body>
+</html>

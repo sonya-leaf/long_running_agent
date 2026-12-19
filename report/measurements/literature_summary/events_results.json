@@ -2,13 +2,14 @@
   "scenario": "literature_summary",
   "E1_approve_on_time": {
     "state": "SUCCEEDED",
-    "transition_seconds": 0.061,
+    "transition_seconds": 0.084,
     "publications": 1,
     "terminal": "SUCCEEDED"
   },
   "E2_no_approval_timeout": {
     "state": "TIMED_OUT",
-    "error": "deadline exceeded"
+    "error": "deadline exceeded",
+    "publications": 0
   },
   "E3_duplicate_event": {
     "state": "SUCCEEDED",
@@ -34,8 +35,23 @@
     ]
   },
   "E5_race": {
-    "state": "CANCELLED",
-    "publications": 0
+    "state": "SUCCEEDED",
+    "publications": 1,
+    "terminal_transitions": 1,
+    "barrier": {
+      "approval": {
+        "started_at": 1797681853.7655268,
+        "outcome": "ignored_decision_fixed"
+      },
+      "cancel": {
+        "started_at": 1797681853.7655778,
+        "outcome": "cancel_requested"
+      },
+      "publish_release": {
+        "started_at": 1797681853.765403,
+        "outcome": "released"
+      }
+    }
   },
   "E6_restart_while_waiting": {
     "state_after_restart": "WAITING_EVENT",
@@ -45,20 +61,26 @@
     "publications": 1
   },
   "E7_race_with_barrier": {
-    "final_state": "SUCCEEDED",
     "pre_race_state": "RUNNING",
     "pre_race_non_terminal": true,
+    "steps_before_race": 7,
+    "final_state": "SUCCEEDED",
     "valid_terminal": true,
     "terminal_transitions": 1,
     "publications": 1,
     "publications_single_or_none": true,
     "deadline_elapsed_during_race": true,
-    "deadline_iso": "2026-11-25T20:52:15.294781+00:00",
-    "steps_before_race": 7,
-    "steps_executed_at_terminal": 7,
-    "step_completion_during_race": true,
     "state_after_late_mutation_attempts": "SUCCEEDED",
     "terminal_immutable": true,
+    "timestamps_since_race": {
+      "approve_at": 0.002,
+      "cancel_at": 0.001,
+      "deadline_at": 2.0,
+      "terminal_transition_at": 5.955
+    },
+    "deadline_iso": "2026-12-19T12:05:09.187732+00:00",
+    "steps_executed_at_terminal": 7,
+    "step_completion_during_race": true,
     "api_outcomes": [
       [
         "approve",
@@ -67,180 +89,499 @@
       [
         "cancel",
         "cancel_requested"
-      ],
-      [
-        "deadline",
-        "elapsed-at-2026-11-25T20:52:15.294781+00:00"
       ]
-    ],
-    "timestamps_since_race": {
-      "approve_at": 0.001,
-      "cancel_at": 0.002,
-      "deadline_at": 0.001,
-      "deadline_elapsed_at": 1.951,
-      "terminal_transition_at": 6.075
-    }
+    ]
   },
   "E8_literal_three_way_race": {
     "pre_race_state": "WAITING_EVENT",
     "pre_race_awaiting_no_decision": true,
-    "final_state": "CANCELLED",
+    "final_state": "TIMED_OUT",
     "valid_terminal": true,
-    "exactly_one_terminal": true,
     "terminal_transitions": 1,
     "publications": 0,
     "publications_single_or_none": true,
+    "deadline_elapsed_during_race": true,
+    "state_after_late_mutation_attempts": "TIMED_OUT",
+    "terminal_immutable": true,
+    "timestamps_since_race": {
+      "approve_at": 0.004,
+      "cancel_at": 0.003,
+      "deadline_at": 0.049,
+      "terminal_transition_at": 0.079
+    },
+    "exactly_one_terminal": true,
     "publications_match_state": true,
     "approve_outcome": "approved",
     "cancel_outcome": "cancel_requested",
-    "concurrent_requests": true,
-    "deadline_elapsed_during_race": false,
-    "state_after_late_mutation_attempts": "CANCELLED",
-    "terminal_immutable": true,
-    "timestamps_since_race": {
-      "approve_at": 0.001,
-      "cancel_at": 0.001,
-      "deadline_at": 0.0,
-      "terminal_transition_at": 0.135
-    }
+    "concurrent_requests": true
   },
-  "event_to_terminal_latency": {
+  "approval_to_resume_latency": {
     "metric": "event_to_transition",
     "n": 31,
-    "p50": 0.087,
+    "p50": 0.091,
     "p95": 0.126,
-    "max": 0.132,
+    "max": 0.149,
     "all": [
-      0.061,
-      0.048,
-      0.07,
-      0.132,
       0.084,
-      0.076,
-      0.083,
-      0.124,
-      0.084,
+      0.064,
+      0.091,
+      0.089,
+      0.071,
+      0.078,
+      0.072,
+      0.079,
+      0.073,
+      0.144,
+      0.099,
+      0.097,
+      0.099,
+      0.108,
+      0.098,
+      0.099,
+      0.096,
+      0.09,
+      0.091,
       0.085,
+      0.093,
+      0.149,
+      0.091,
+      0.079,
       0.095,
       0.086,
-      0.104,
-      0.118,
-      0.085,
-      0.08,
-      0.084,
-      0.087,
-      0.084,
-      0.089,
-      0.085,
-      0.128,
-      0.087,
-      0.087,
-      0.096,
-      0.118,
-      0.105,
-      0.079,
-      0.104,
-      0.087,
-      0.096
+      0.077,
+      0.094,
+      0.065,
+      0.093,
+      0.094
     ]
   },
   "cancel_to_stop_latency": {
     "metric": "cancel_to_stop",
     "n": 30,
-    "p50": 0.126,
-    "p95": 0.302,
-    "max": 0.325,
+    "p50": 0.382,
+    "p95": 0.422,
+    "max": 0.43,
     "all": [
-      0.29,
-      0.29,
-      0.298,
-      0.297,
-      0.129,
-      0.118,
-      0.139,
-      0.118,
-      0.266,
-      0.097,
-      0.122,
-      0.121,
-      0.084,
-      0.047,
-      0.284,
-      0.295,
-      0.09,
-      0.127,
-      0.079,
-      0.124,
-      0.277,
-      0.089,
-      0.088,
-      0.325,
-      0.086,
-      0.268,
-      0.305,
-      0.08,
-      0.078,
-      0.295
+      0.395,
+      0.377,
+      0.376,
+      0.387,
+      0.399,
+      0.395,
+      0.43,
+      0.403,
+      0.393,
+      0.378,
+      0.372,
+      0.42,
+      0.358,
+      0.36,
+      0.364,
+      0.382,
+      0.39,
+      0.381,
+      0.373,
+      0.423,
+      0.382,
+      0.384,
+      0.372,
+      0.375,
+      0.367,
+      0.39,
+      0.385,
+      0.366,
+      0.361,
+      0.384
     ]
   },
   "cancel_to_terminal_latency": {
     "metric": "cancel_to_terminal",
     "n": 30,
-    "p50": 0.168,
-    "p95": 0.339,
-    "max": 0.368,
+    "p50": 0.386,
+    "p95": 0.426,
+    "max": 0.444,
     "all": [
-      0.34,
-      0.313,
-      0.335,
-      0.329,
-      0.142,
-      0.125,
-      0.146,
-      0.187,
-      0.291,
-      0.102,
-      0.128,
-      0.164,
-      0.116,
-      0.094,
-      0.315,
-      0.325,
-      0.137,
-      0.173,
-      0.136,
-      0.171,
-      0.306,
-      0.094,
-      0.093,
+      0.395,
+      0.377,
+      0.376,
+      0.388,
+      0.399,
+      0.395,
+      0.43,
+      0.403,
+      0.393,
+      0.378,
+      0.372,
+      0.421,
+      0.358,
+      0.361,
+      0.364,
+      0.403,
+      0.39,
+      0.381,
+      0.393,
+      0.444,
+      0.382,
+      0.384,
+      0.373,
+      0.396,
       0.368,
-      0.091,
-      0.299,
+      0.39,
+      0.406,
+      0.366,
+      0.361,
+      0.384
+    ]
+  },
+  "cancellation_samples": [
+    {
+      "job_id": "job-6f63405e1180468790b16ac2643ce524",
+      "received_at": 1797681979.779441,
+      "last_activity_at": 1797681980.1358428,
+      "cancelled_at": 1797681980.1624868,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-5618335bb529468dbbf902d05b3b3748",
+      "received_at": 1797681980.437148,
+      "last_activity_at": 1797681980.781565,
+      "cancelled_at": 1797681980.8051689,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-11a8e85626ae4e849fb50811c0f33632",
+      "received_at": 1797681981.092093,
+      "last_activity_at": 1797681981.4333951,
+      "cancelled_at": 1797681981.4560559,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-e4582f5689fd4cb9b016ec45137fc339",
+      "received_at": 1797681981.732707,
+      "last_activity_at": 1797681982.082752,
+      "cancelled_at": 1797681982.109278,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-e5d76d50d793421fb6716c8c1843ba1e",
+      "received_at": 1797681982.36881,
+      "last_activity_at": 1797681982.7328591,
+      "cancelled_at": 1797681982.7554915,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-dc4c85e9bb4a4df985aa933e45da9b4a",
+      "received_at": 1797681983.021605,
+      "last_activity_at": 1797681983.3811939,
+      "cancelled_at": 1797681983.4071844,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-bee6d3df5df0469d884b1ce19e92375a",
+      "received_at": 1797681983.636749,
+      "last_activity_at": 1797681984.0341332,
+      "cancelled_at": 1797681984.0567732,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-adf694e7d9ff4673adca21755909073d",
+      "received_at": 1797681984.326531,
+      "last_activity_at": 1797681984.6829798,
+      "cancelled_at": 1797681984.7121046,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-567374f98d4349f3b646ab73013054c3",
+      "received_at": 1797681984.986679,
+      "last_activity_at": 1797681985.3344412,
+      "cancelled_at": 1797681985.3663826,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-3526148cfe4f40d3b30aff738b5dbabc",
+      "received_at": 1797681985.649659,
+      "last_activity_at": 1797681985.986647,
+      "cancelled_at": 1797681986.015261,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-676db1fb9a8c4b0394c2e44e1ce6ed0d",
+      "received_at": 1797681986.33903,
+      "last_activity_at": 1797681986.6603854,
+      "cancelled_at": 1797681986.7046263,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-9ef5b773f9f34ea69279a60d33336427",
+      "received_at": 1797681987.068681,
+      "last_activity_at": 1797681987.4274013,
+      "cancelled_at": 1797681987.4766777,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-89b34041e12d4da395947c55faa5df1f",
+      "received_at": 1797681987.759459,
+      "last_activity_at": 1797681988.071758,
+      "cancelled_at": 1797681988.1050918,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-dd4c27c49c1d424c9d71afbe0c2e466f",
+      "received_at": 1797681988.478719,
+      "last_activity_at": 1797681988.8028643,
+      "cancelled_at": 1797681988.830969,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-74a691ed669944a39e4bbc894c1d9067",
+      "received_at": 1797681989.080835,
+      "last_activity_at": 1797681989.405821,
+      "cancelled_at": 1797681989.432868,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-26b19022f59648829830824f9abb6c79",
+      "received_at": 1797681989.732707,
+      "last_activity_at": 1797681990.082157,
+      "cancelled_at": 1797681990.1144328,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-acde17ebdc5e4e4ab3bf98e5508ad78c",
+      "received_at": 1797681990.436127,
+      "last_activity_at": 1797681990.7855859,
+      "cancelled_at": 1797681990.8147664,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-410b4cecd1fa4ef39482581cfcaeb4eb",
+      "received_at": 1797681991.078991,
+      "last_activity_at": 1797681991.4319634,
+      "cancelled_at": 1797681991.4550228,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-83f2d61e6d954b848ee6c2dddda41f90",
+      "received_at": 1797681991.736965,
+      "last_activity_at": 1797681992.0813632,
+      "cancelled_at": 1797681992.108262,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-b534debce46849138bc28752e9c8bd0a",
+      "received_at": 1797681992.332099,
+      "last_activity_at": 1797681992.73073,
+      "cancelled_at": 1797681992.7558424,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-b678d1f55eeb4aa6a3e147e2e9384697",
+      "received_at": 1797681993.035841,
+      "last_activity_at": 1797681993.3820577,
+      "cancelled_at": 1797681993.4088092,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-ffdd87a2cad6480e829dfe4dd0e22201",
+      "received_at": 1797681993.689553,
+      "last_activity_at": 1797681994.0337348,
+      "cancelled_at": 1797681994.0596807,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-b380695f04c74970ae997748cfeec106",
+      "received_at": 1797681994.351223,
+      "last_activity_at": 1797681994.6856916,
+      "cancelled_at": 1797681994.7128105,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-4661f52e6a7845a995a730d6a0f8603d",
+      "received_at": 1797681994.990187,
+      "last_activity_at": 1797681995.3352473,
+      "cancelled_at": 1797681995.3639972,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-3759ebb9e3074a989892e0e04c6ae477",
+      "received_at": 1797681995.695396,
+      "last_activity_at": 1797681996.0315022,
+      "cancelled_at": 1797681996.0521815,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-5d862129d55e47f68e4a8173de131cd4",
+      "received_at": 1797681996.322949,
+      "last_activity_at": 1797681996.6789181,
+      "cancelled_at": 1797681996.7030823,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-b596462d841442ec870fac0238989803",
+      "received_at": 1797681996.998543,
+      "last_activity_at": 1797681997.334272,
+      "cancelled_at": 1797681997.383743,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-918ddecaddab4cf0b2d8ec405d323245",
+      "received_at": 1797681997.727237,
+      "last_activity_at": 1797681998.041707,
+      "cancelled_at": 1797681998.0784159,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-45ad9d9f9b2742279b539a2852298fca",
+      "received_at": 1797681998.389762,
+      "last_activity_at": 1797681998.703126,
+      "cancelled_at": 1797681998.7391207,
+      "state_before": "RUNNING"
+    },
+    {
+      "job_id": "job-c39232bd765a4202866d2671805fb0b4",
+      "received_at": 1797681998.99901,
+      "last_activity_at": 1797681999.336319,
+      "cancelled_at": 1797681999.3649547,
+      "state_before": "RUNNING"
+    }
+  ],
+  "cancel_to_last_activity_latency": {
+    "metric": "receipt_to_last_activity",
+    "n": 30,
+    "p50": 0.345,
+    "p95": 0.382,
+    "max": 0.399,
+    "all": [
+      0.356,
+      0.344,
+      0.341,
+      0.35,
+      0.364,
+      0.36,
+      0.397,
+      0.356,
+      0.348,
       0.337,
-      0.133,
-      0.083,
-      0.339
+      0.321,
+      0.359,
+      0.312,
+      0.324,
+      0.325,
+      0.349,
+      0.349,
+      0.353,
+      0.344,
+      0.399,
+      0.346,
+      0.344,
+      0.334,
+      0.345,
+      0.336,
+      0.356,
+      0.336,
+      0.314,
+      0.313,
+      0.337
+    ]
+  },
+  "approval_receipt_latency": {
+    "metric": "receipt_to_running",
+    "n": 30,
+    "p50": 0.048,
+    "p95": 0.07,
+    "max": 0.099,
+    "all": [
+      0.049,
+      0.039,
+      0.044,
+      0.028,
+      0.063,
+      0.059,
+      0.069,
+      0.056,
+      0.07,
+      0.05,
+      0.046,
+      0.05,
+      0.063,
+      0.053,
+      0.052,
+      0.047,
+      0.046,
+      0.042,
+      0.043,
+      0.067,
+      0.099,
+      0.041,
+      0.07,
+      0.047,
+      0.038,
+      0.068,
+      0.031,
+      0.047,
+      0.042,
+      0.045
+    ]
+  },
+  "cancel_receipt_latency": {
+    "metric": "receipt_to_cancelled",
+    "n": 30,
+    "p50": 0.373,
+    "p95": 0.415,
+    "max": 0.424,
+    "all": [
+      0.383,
+      0.368,
+      0.364,
+      0.377,
+      0.387,
+      0.386,
+      0.42,
+      0.386,
+      0.38,
+      0.366,
+      0.366,
+      0.408,
+      0.346,
+      0.352,
+      0.352,
+      0.382,
+      0.379,
+      0.376,
+      0.371,
+      0.424,
+      0.373,
+      0.37,
+      0.362,
+      0.374,
+      0.357,
+      0.38,
+      0.385,
+      0.351,
+      0.349,
+      0.366
     ]
   },
   "redeliveries_total": 1,
   "incomplete_deliveries": 0,
   "event_metrics": {
-    "total": 78,
+    "total": 79,
     "by_outcome": {
       "approved": 36,
       "deduplicated": 1,
-      "ignored_decision_fixed": 2,
+      "ignored_decision_fixed": 3,
       "cancel_requested": 34,
       "ignored_terminal": 5
     },
     "delivered": 70,
     "duplicate": 1,
     "deduplicated_events": 1,
-    "late": 2,
+    "late": 3,
     "invalid": 0,
     "terminal_events": 5,
     "cancelled_while_queued": 0,
     "redeliveries": 1,
-    "terminal_mutations": 0
+    "terminal_mutations": 0,
+    "invalid_transitions": 0
   }
 }
