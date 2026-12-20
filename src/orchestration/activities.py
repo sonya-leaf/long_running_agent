@@ -40,7 +40,7 @@ class Activities:
     def __init__(
         self,
         registry: JobRegistry,
-        coverage_rate: float = 0.0,
+        force_follow_up_search: bool = False,
         simulate_lost_ack: bool = False,
         transient_plan: dict[str, int] | None = None,
         permanent_step: str | None = None,
@@ -48,7 +48,7 @@ class Activities:
         sync_pause_file: str | None = None,
     ):
         self.registry = registry
-        self.coverage_rate = coverage_rate
+        self.force_follow_up_search = force_follow_up_search
         self.transient_plan = transient_plan or {}
         self.permanent_step = permanent_step
         self.sync_pause_step = sync_pause_step
@@ -180,7 +180,7 @@ class Activities:
         async with self._attempt(operation, spec.job_id, spec.tenant_id):
             await _sleep_with_heartbeat(delay)
 
-            llm = build_llm(coverage_rate=self.coverage_rate)
+            llm = build_llm(force_follow_up_search=self.force_follow_up_search)
 
             return await execute(llm, operation, spec.request, data)
 

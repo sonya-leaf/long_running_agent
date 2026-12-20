@@ -59,7 +59,7 @@ def _simulate(llm: MockLLM, operation: str, request: str, data: dict) -> dict | 
     if operation == "review_papers":
         papers = data.get("papers", [])
 
-        more = not papers or llm.coverage_rate >= 1.0
+        more = not papers or llm.force_follow_up_search
 
         return {
             "action": "search_more" if more else "summarize",

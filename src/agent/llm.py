@@ -19,8 +19,8 @@ class LLMClient(Protocol):
 
 
 class MockLLM:
-    def __init__(self, coverage_rate: float = 0.0):
-        self.coverage_rate = coverage_rate
+    def __init__(self, force_follow_up_search: bool = False):
+        self.force_follow_up_search = force_follow_up_search
 
 
 class OpenAILLM:
@@ -148,8 +148,8 @@ def parse_object(text: str) -> dict:
     return result
 
 
-def build_llm(coverage_rate: float = 0.0) -> OpenAILLM | MockLLM:
+def build_llm(force_follow_up_search: bool = False) -> OpenAILLM | MockLLM:
     if SETTINGS.llm_provider == "deepseek":
         return OpenAILLM(model=SETTINGS.llm_model, base_url=SETTINGS.llm_base_url)
 
-    return MockLLM(coverage_rate=coverage_rate)
+    return MockLLM(force_follow_up_search=force_follow_up_search)

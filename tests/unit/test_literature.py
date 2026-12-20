@@ -77,7 +77,7 @@ def test_summary_must_cite_each_relevant_paper_in_the_body():
 def test_literature_pipeline_and_snapshot(monkeypatch, follow_up):
     async def run():
         wf = ResearchJobWorkflow(models.JobSpec("j", "u", request="graph retrieval"))
-        llm = MockLLM(coverage_rate=float(follow_up))
+        llm = MockLLM(force_follow_up_search=follow_up)
         calls = []
 
         async def activity(fn, *args):

@@ -195,7 +195,7 @@ def _run(run: ScenarioRun) -> dict:
 
     run.restart_api(MAX_STEPS="3")
 
-    w = run.start_worker(COVERAGE_RATE="1.0")
+    w = run.start_worker(FORCE_FOLLOW_UP_SEARCH="1")
     j = c.create_job(
         tenant_id="u7", idempotency_key="s7", job_class="short", max_loop_iterations=20
     )["body"]["job_id"]
@@ -263,7 +263,7 @@ def _run(run: ScenarioRun) -> dict:
     # S9 changes the worker limits while keeping the original workflow history.
     run.restart_api(MAX_STEPS="3")
 
-    w = run.start_worker(COVERAGE_RATE="1.0")
+    w = run.start_worker(FORCE_FOLLOW_UP_SEARCH="1")
     j = c.create_job(
         tenant_id="u9", idempotency_key="s9", job_class="short", max_loop_iterations=20
     )["body"]["job_id"]
@@ -272,7 +272,7 @@ def _run(run: ScenarioRun) -> dict:
     time.sleep(0.3)
     w.kill()
 
-    w = run.start_worker(COVERAGE_RATE="1.0", MAX_STEPS="4")
+    w = run.start_worker(FORCE_FOLLOW_UP_SEARCH="1", MAX_STEPS="4")
     fin = c.wait_for_terminal(j, timeout=120)
     cap = "max steps exceeded (3)"
 

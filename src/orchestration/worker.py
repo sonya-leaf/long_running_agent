@@ -35,7 +35,7 @@ async def main() -> None:
 
     activities = Activities(
         registry,
-        coverage_rate=float(os.environ.get("COVERAGE_RATE", "0.0")),
+        force_follow_up_search=os.getenv("FORCE_FOLLOW_UP_SEARCH") in ("1", "true"),
         simulate_lost_ack=os.getenv("SIMULATE_LOST_ACK") in ("1", "true"),
         transient_plan=_transient_plan(),
         permanent_step=os.environ.get("PERMANENT_STEP"),
