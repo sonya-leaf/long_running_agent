@@ -1,6 +1,6 @@
 # Fieldnotes | Reliability and scheduling of long-running reviews
 
-19 December 2026 · [Reproduce the experiments](../README.md#test-and-reproduce) · [Data and definitions](measurements/literature_summary/README.md) · [Automated checks](../experiments/validate_results.py)
+19 December 2026 · [Reproduce the experiments](../README.md#test-and-reproduce) · [Data and definitions](measurements/literature_summary/README.md) · [Report generator](../experiments/report_gen.py)
 
 ## Findings
 
@@ -60,8 +60,8 @@ idempotency, durable event delivery, races, history rollover, deadlines
 and resource caps. The [teardown record](measurements/literature_summary/integration_cleanup.json)
 shows a successful exit and zero running workflows left on the suite's
 queue. The recovery and event experiments separately killed and replaced
-workers. The final offline run passed 163 unit tests, Ruff and the
-measurement checks for the 13 load runs included in the tables.
+workers. The [unit tests](../tests/unit/) cover the scheduling logic,
+retry accounting and measurement functions in isolation.
 
 ## Measurements
 
@@ -241,8 +241,8 @@ agent considered all three sources relevant. The API reported success
 receiver contained one registration under `job-c095274e6ada4c2a8bcd65928af02b41`.
 
 The runner compared the saved file and the published copy to the approved
-draft. Offline checks recompute its SHA-256 digest and verify citation IDs
-and source URLs. This establishes which text was delivered. Three sources,
+draft and recorded the draft's SHA-256 digest in the
+[run data](measurements/literature_summary/real_llm_results.json). Three sources,
 partial text and automated approval limit what this trial can say about
 scientific accuracy or coverage.
 
@@ -366,9 +366,9 @@ service leaves a committed publication in place without compensation.
 
 The primary [load generator](../experiments/run_load.py) offered the same
 ordered stream to FIFO and round robin for each of seeds 1, 2 and 3. The
-first policy alternated across seeds. The validator regenerates the
-schedules and checks the stream hash, job classes, tenants, keys and planned
-offsets. Actual request timing can still vary. The client allows 64 requests
+first policy alternated across seeds. Each run records the stream hash,
+job classes, tenants, keys and planned offsets so the two schedules can
+be compared. Actual request timing can still vary. The client allows 64 requests
 in flight. The API processes at most eight admission checks concurrently.
 
 | Setting | Main comparison |
@@ -396,11 +396,11 @@ short job even if both receive the same number of turns.
 
 ### Which runs qualified
 
-The [validator](../experiments/validate_results.py) requires a sampled
-queue peak during the scheduled burst above the steady peak, a complete
-drain and at least 20 waits per tenant and class. We used the first
-complete pair for each seed. Both policies were rerun together whenever
-one failed the phase check. The decision used queue observations alone.
+We included runs with a sampled queue peak during the scheduled burst
+above the steady peak, a complete drain and at least 20 waits per tenant
+and class. We used the first complete pair for each seed. When either
+policy lacked enough queue observations during the burst, we reran both
+policies together. The decision used queue observations alone.
 
 | Seed 3 pair | FIFO gap spanning the burst | First queue observation after the gap | FIFO p95, n=200 | Round robin p95, n=200 |
 | --- | --- | ---: | ---: | ---: |

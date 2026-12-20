@@ -13,7 +13,7 @@ approved report under a unique ID.
 | Events and cancellation | [Race decisions, deadlines and completions](experiments/run_events.py) | [Event outcomes and latencies](report/REPORT.md#external-events) |
 | Admission and fair scheduling | [Replay identical arrival streams](experiments/run_load.py) | [FIFO and round robin across three seeds](report/REPORT.md#scheduling-under-a-burst) |
 | Live model | [Run an isolated review](experiments/run_real_llm.py) | [DeepSeek usage and step history](report/measurements/literature_summary/real_llm_results.json) |
-| Reproducibility | [Recompute the reported metrics](experiments/validate_results.py) | [Environment](report/REPORT.md#environment-and-method) and [design decisions](report/REPORT.md#six-design-answers) |
+| Reproducibility | [Rebuild the tables and chart](experiments/report_gen.py) | [Environment](report/REPORT.md#environment-and-method) and [design decisions](report/REPORT.md#six-design-answers) |
 
 ## QuickStart
 
@@ -252,8 +252,7 @@ docker compose run --rm checks
 docker compose run --rm runner
 ```
 
-`checks` runs Ruff, the unit tests and offline validation of the submitted
-[measurements](report/measurements/) with a read-only report mount.
+`checks` runs Ruff and the unit tests offline.
 `runner` starts the integration suite in its own API and worker processes
 with a fresh SQLite registry and a unique Temporal task queue. Compose
 starts `test-temporal` for these commands. This headless dev server keeps
@@ -272,7 +271,6 @@ To run a subset, use
 docker compose run --rm runner experiments.run_failures
 docker compose run --rm runner experiments.run_events
 docker compose run --rm runner experiments.run_load --reject
-docker compose run --rm runner experiments.validate_results --smoke
 ```
 
 The first command kills and restarts workers and simulates a lost publication
@@ -282,12 +280,10 @@ approval against cancellation and deadlines. It waits for a step to start
 before cancelling each latency sample. In `events_results.json`,
 `cancel_to_last_activity_latency` measures the time from HTTP receipt until
 the last agent step finishes. `cancel_receipt_latency` measures the time
-until SQLite records `CANCELLED`. The validator pairs these observations
-and checks that no step outlives the terminal transition.
+until SQLite records `CANCELLED`. Use the paired timestamps in
+`cancellation_samples` to measure the delay between these two events.
 
-The third command offers 40 jobs with an admission limit of four. The last
-command checks all three outputs and the integration suite's cleanup
-record. Run the integration suite first.
+The third command offers 40 jobs with an admission limit of four.
 
 The runner writes to `data/docker/report/measurements/literature_summary/`.
 A repeated experiment replaces its own files in that directory. The submitted
@@ -312,27 +308,26 @@ To update the submitted tables intentionally, review the new JSON and CSV
 files and copy the complete batches into
 `report/measurements/literature_summary/`. From the repository root,
 `python -m experiments.report_gen` rebuilds the tables and chart with
-the Python standard library. Revisit the interpretation and run
-`docker compose run --rm checks` to verify the result.
+the Python standard library. Review the surrounding analysis after
+regeneration. The generator leaves the narrative unchanged.
 
 ## Live DeepSeek review
 
-The [saved review](report/measurements/literature_summary/example_summary.md)
+You can read the [saved review](report/measurements/literature_summary/example_summary.md)
 and [token counts](report/measurements/literature_summary/real_llm_results.json)
-are included in the offline checks. Running a new review **incurs API charges**.
+offline. Running a new review **incurs API charges**.
 
 1. Complete [QuickStart](#quickstart). Store `LLM_API_KEY` in a private
    `.env` in the repository root. Keep the key out of version control.
-2. Run one review and verify the result.
+2. Run one review.
 
 ```sh
 docker compose run --rm -e LLM_API_KEY runner experiments.run_real_llm
-docker compose run --rm runner experiments.validate_results --live
 ```
 
 If your private file is one level above the repository, use
 `docker compose --env-file ../.env run --rm -e LLM_API_KEY runner experiments.run_real_llm`
-for the first command. The runner sends the question and retrieved public
+instead. The runner sends the question and retrieved public
 arXiv evidence to DeepSeek. It allows one follow-up search, up to three
 papers per search and two attempts per step. The experiment approves the
 draft automatically and verifies that the saved text, published copy and

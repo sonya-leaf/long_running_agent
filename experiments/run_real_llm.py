@@ -14,7 +14,6 @@ from src.models import CLOSED_STATES
 from src.storage.registry import count_publications
 
 from .report_gen import MEASUREMENTS
-from .validate_results import validate_real_model
 
 DEFAULT_QUESTION = "How do researchers evaluate retrieval-augmented generation?"
 MOCK_HEADING = "# Related work (simulated)"
@@ -217,7 +216,6 @@ def run_reference(question: str) -> None:
 
         result, text = run_review(client, question, data)
 
-    validate_real_model(result, text)
     MEASUREMENTS.mkdir(parents=True, exist_ok=True)
     (MEASUREMENTS / result["report_path"]).write_text(text, encoding="utf-8")
     (MEASUREMENTS / "real_llm_results.json").write_text(

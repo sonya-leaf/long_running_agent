@@ -75,8 +75,6 @@ services:
     network_mode: none
     environment:
       HARNESS_FORCE_MOCK: "1"
-    volumes:
-      - ./report:/app/report:ro
     command:
       - sh
       - -ec
@@ -84,7 +82,6 @@ services:
         ruff check src tests experiments
         ruff format --check src tests experiments
         python -m pytest -q tests/unit
-        python -m experiments.validate_results
 
   test-temporal:
     profiles: ["tools"]

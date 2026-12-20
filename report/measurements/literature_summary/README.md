@@ -2,10 +2,9 @@
 
 [Report](../../REPORT.md) · [Run instructions](../../../README.md#test-and-reproduce)
 
-After [building the image](../../../README.md#quickstart), run
-`docker compose run --rm checks` from the repository root to verify the
-tracked files offline. `python -m experiments.report_gen` rebuilds the
-Markdown tables and SVG from the recorded measurements.
+From the repository root, run `python -m experiments.report_gen` to rebuild
+the Markdown tables and SVG from the recorded measurements. The generator
+uses only the Python standard library and leaves the analysis unchanged.
 
 | File | Contents |
 | --- | --- |
@@ -64,5 +63,4 @@ finishes, or is zero if work already stopped. Subtract the paired samples
 to measure the remaining delay before the status change. Compute percentiles
 on those differences to preserve the pairing. Each `cancellation_samples`
 record contains the job ID and epoch timestamps in seconds for HTTP receipt,
-the last finished Activity and the cancellation transition. The validator
-reconstructs both distributions from these timestamps.
+the last finished Activity and the cancellation transition.

@@ -151,7 +151,7 @@ You must measure:
 
 - Number of duplicate logical side effects.
 
-  > **Implementation:** `registry.count_publications` is recorded for publication scenarios; `experiments.validate_results` fails on duplicates.
+  > **Implementation:** `registry.count_publications` counts registrations per job. Scenario S4 records two publication attempts and one committed registration after a lost acknowledgment.
 
 - Additional tokens consumed or calls made because of recovery; monetary cost if pricing is known.
 
@@ -241,7 +241,7 @@ You must measure:
 
 - Number of invalid state transitions and changes to terminal states.
 
-  > **Implementation:** `event_metrics` reports invalid events, terminal deliveries, and actual terminal mutations; `validate_results.py` requires zero mutations.
+  > **Implementation:** `event_metrics` reports invalid events, deliveries after closure and terminal mutations. The integration tests in `test_cancellation.py` and `test_races.py` check that closed jobs retain their outcome.
 
 - Time until processing actually stops after cancellation.
 
@@ -332,7 +332,7 @@ You must submit:
 
 5. A report containing environment details, raw measurements, tables or charts, and an explanation of the results.
 
-   > **Implementation:** `report/REPORT.md`; raw JSON/CSV under `report/measurements/literature_summary/`; table generation in `experiments/report_gen.py`; validation in `experiments/validate_results.py`; separate real-model results and example.
+   > **Implementation:** `report/REPORT.md` presents the findings. `experiments/report_gen.py` builds the tables and chart from the JSON and CSV files in `report/measurements/literature_summary/`. The live review and model usage have separate files.
 
 You must include everything in a Git repository. In your report, you must also answer:
 
@@ -366,10 +366,10 @@ You must include everything in a Git repository. In your report, you must also a
 
 | Area | Points | Criterion | Implementation evidence |
 | --- | ---: | --- | --- |
-| Recovery and idempotency | 30 | You reproduce failures, demonstrate job resumption, and ensure that redelivery does not duplicate a logical publication. | `run_failures.py`, unique publication insertion, restart/lost-ack scenarios, measurements, and validator assertions. |
+| Recovery and idempotency | 30 | You reproduce failures, demonstrate job resumption, and ensure that redelivery does not duplicate a logical publication. | `run_failures.py` records attempts and unique publications across worker restarts and lost acknowledgments. |
 | Event-driven lifecycle | 25 | You demonstrate external events, deadlines, cancellation, duplicate handling, and the documented race-resolution rules. | `run_events.py`, Signal/outbox code, and integration tests for approval, deadlines, cancellation, duplicates, races, restart, and terminal immutability. |
 | Backpressure and scheduling | 25 | You bound resource use and admission, implement a fair policy, and compare it with FIFO. | Scheduler limit/admission/picker code; six seeded FIFO/fair runs; rejection, contention, sustained, and imbalanced-overload experiments. |
-| Reproducibility and analysis | 20 | You provide working setup instructions, reproducible scenarios, and measurements that support your conclusions and stated limitations. | Docker Compose commands, pinned environment, raw measurements, generated report tables, real-model evidence, and `experiments.validate_results`. |
+| Reproducibility and analysis | 20 | You provide working setup instructions, reproducible scenarios, and measurements that support your conclusions and stated limitations. | Docker Compose commands, pinned dependencies, raw measurements, tables and chart from `experiments/report_gen.py`, and the saved DeepSeek review. |
 | **Total** | **100** | | |
 
 ## Useful Links
