@@ -167,6 +167,20 @@ retains its original age. If several jobs arrive in the same workflow tick,
 new schedulers use recorded Signal order to break ties. Schedulers created
 before this change retain the former ID ordering to keep replay stable.
 
+The job sends `job_waiting`, `job_resumed` and `job_done` to the scheduler
+by workflow ID, so a scheduler rollover does not change the destination.
+If Temporal reports a failed signal, the job retries after one second
+and then two seconds. Cancellation and expiry can stop a pending slot
+change. If all three attempts to report a wait or resume fail, the job
+fails and sends `job_done`.
+
+Completion delivery continues even after cancellation or expiry. After
+three failed sends, an Activity stores the job and scheduler IDs in
+SQLite. The API relay retries until Temporal accepts the signal. Repeated
+`job_done` signals release capacity only once. Recovery requires the
+registry, the API relay and a running scheduler with the recorded ID.
+The relay cannot reconstruct a deleted scheduler's state.
+
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `POLICY` | `fair` | Round robin across eligible tenants, oldest first within each. `fifo` selects the oldest eligible job globally. |

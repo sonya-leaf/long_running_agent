@@ -40,6 +40,12 @@ class JobRegistry:
             )"""
         )
         self._conn.execute(
+            """CREATE TABLE IF NOT EXISTS pending_completions (
+                job_id TEXT PRIMARY KEY REFERENCES jobs(job_id),
+                scheduler_id TEXT NOT NULL
+            )"""
+        )
+        self._conn.execute(
             """CREATE TABLE IF NOT EXISTS job_views (
                 job_id TEXT PRIMARY KEY REFERENCES jobs(job_id),
                 status TEXT NOT NULL,
@@ -179,6 +185,27 @@ class JobRegistry:
         with self._lock, self._conn:
             self._conn.execute(
                 "DELETE FROM pending_submissions WHERE job_id=?", (job_id,)
+            )
+
+    def defer_completion(self, job_id: str, scheduler_id: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO pending_completions VALUES (?, ?) ON CONFLICT DO NOTHING",
+                (job_id, scheduler_id),
+            )
+
+    def pending_completions(self) -> list[tuple[str, str]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT job_id, scheduler_id FROM pending_completions ORDER BY rowid"
+            )
+
+            return [(row["job_id"], row["scheduler_id"]) for row in rows]
+
+    def confirm_completion(self, job_id: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "DELETE FROM pending_completions WHERE job_id=?", (job_id,)
             )
 
     def get_by_idempotency_key(self, key: str) -> dict | None:

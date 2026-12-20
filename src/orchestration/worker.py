@@ -54,6 +54,7 @@ async def main() -> None:
             activities.search_step,
             activities.save_report_step,
             activities.publish_step,
+            activities.defer_completion,
             activities.record_status,
         ],
         max_concurrent_activities=200,

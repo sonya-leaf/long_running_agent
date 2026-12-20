@@ -3,7 +3,7 @@ import dataclasses
 from datetime import datetime, timedelta, timezone
 
 from temporalio import workflow
-from temporalio.exceptions import ActivityError
+from temporalio.exceptions import ActivityError, FailureError
 
 from src import models
 
@@ -246,18 +246,49 @@ class ResearchJobWorkflow:
     async def _exec(self, fn, *args):
         return await run_activity(self.cfg, fn, *args)
 
-    async def _notify_parent(self, signal_name: str, payload) -> None:
+    async def _notify_parent(self, signal_name: str) -> None:
         parent = workflow.info().parent
 
         if parent is None:
             return
 
-        try:
-            await workflow.get_external_workflow_handle(parent.workflow_id).signal(
-                signal_name, payload
-            )
-        except Exception:
-            pass
+        job_id = self.spec.job_id
+        scheduler = workflow.get_external_workflow_handle(parent.workflow_id)
+        completion = signal_name == "job_done"
+
+        for attempt, delay in enumerate((0, 1, 2), start=1):
+            if delay:
+                await asyncio.sleep(delay)
+
+                if not completion:
+                    self._check_boundary()
+
+            try:
+                await scheduler.signal(signal_name, job_id)
+
+                return
+
+            except FailureError as exc:
+                # Older histories continued immediately after a failed signal.
+                if not workflow.patched("retry-scheduler-signals"):
+                    return
+
+                workflow.logger.warning(
+                    "Signal to scheduler %s failed for %s on job %s (attempt %d): %s",
+                    parent.workflow_id,
+                    signal_name,
+                    job_id,
+                    attempt,
+                    exc,
+                )
+
+                if not completion:
+                    self._check_boundary()
+
+        if not completion:
+            raise RuntimeError(f"Could not deliver {signal_name} to the scheduler")
+
+        await self._exec(Activities.defer_completion, job_id, parent.workflow_id)
 
     async def _step_boundary_pause(self) -> None:
         # S8 interrupts the worker during this durable pause.
@@ -350,7 +381,7 @@ class ResearchJobWorkflow:
             )
         finally:
             # Even an exhausted projection retry must release scheduler capacity.
-            await self._notify_parent("job_done", self.spec.job_id)
+            await self._notify_parent("job_done")
 
         return outcome
 
@@ -582,7 +613,7 @@ class ResearchJobWorkflow:
                 dataclasses.asdict(self.get_status()),
                 self.report,
             )
-            await self._notify_parent("job_waiting", self.spec.job_id)
+            await self._notify_parent("job_waiting")
 
             remaining = self._remaining().total_seconds()
 
@@ -616,7 +647,7 @@ class ResearchJobWorkflow:
             "",
             "",
         )
-        await self._notify_parent("job_resumed", self.spec.job_id)
+        await self._notify_parent("job_resumed")
 
         remaining = self._remaining().total_seconds()
 

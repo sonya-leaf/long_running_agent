@@ -138,6 +138,11 @@ class TemporalClient:
 
             raise
 
+    async def notify_completion(self, job_id: str, scheduler_id: str) -> None:
+        handle = self.client.get_workflow_handle(scheduler_id)
+
+        await handle.signal("job_done", job_id, rpc_timeout=timedelta(seconds=4))
+
     async def cancel_queued(self, job_id: str) -> None:
         await self.ensure_scheduler()
         await self.client.get_workflow_handle(self.scheduler_id).signal(

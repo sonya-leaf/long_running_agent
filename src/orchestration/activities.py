@@ -136,6 +136,10 @@ class Activities:
             )
 
     @activity.defn
+    async def defer_completion(self, job_id: str, scheduler_id: str) -> None:
+        self.registry.defer_completion(job_id, scheduler_id)
+
+    @activity.defn
     async def record_status(
         self,
         job_id: str,

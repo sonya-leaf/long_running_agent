@@ -14,6 +14,7 @@ from src.api.server import (
     app,
 )
 from src.models import JobSpec
+from src.orchestration.scheduler import SchedulerWorkflow
 from src.storage.registry import JobRegistry
 
 
@@ -37,6 +38,52 @@ class _FakeTemporalClient:
 
     async def get_event_result(self, job_id, event_id):
         return {"outcome": self._outcome} if self._outcome else None
+
+
+def test_deferred_completion_survives_restart_and_lost_ack(tmp_path):
+    path = tmp_path / "jobs.db"
+    spec = JobSpec("j", "alice")
+    registry = JobRegistry(path)
+    scheduler = SchedulerWorkflow(
+        {
+            "job_specs": {"j": asdict(spec)},
+            "job_user": {"j": "alice"},
+            "running": ["j"],
+            "running_per_user": {"alice": 1},
+        }
+    )
+
+    registry.create_or_get("key", asdict(spec))
+    registry.update_status("j", "SUCCEEDED")
+    registry.defer_completion("j", "scheduler")
+    registry.defer_completion("j", "scheduler")
+    registry.close()
+
+    class Client:
+        lose_ack = True
+
+        async def notify_completion(self, job_id, scheduler_id):
+            assert scheduler_id == "scheduler"
+            await scheduler.job_done(job_id)
+
+            if self.lose_ack:
+                self.lose_ack = False
+
+                raise TimeoutError("Lost signal acknowledgment")
+
+    client = Client()
+    reopened = JobRegistry(path)
+
+    try:
+        assert not asyncio.run(_relay_once(client, reopened))
+        assert reopened.pending_completions() == [("j", "scheduler")]
+        assert asyncio.run(_relay_once(client, reopened))
+        assert not reopened.pending_completions()
+        assert not scheduler.running and not scheduler.running_per_user
+        assert scheduler.completed_total == 1
+        assert reopened.get("j")["status"] == "SUCCEEDED"
+    finally:
+        reopened.close()
 
 
 def test_outbox_relay_leaves_delivery_pending_on_failed_signal(tmp_path):

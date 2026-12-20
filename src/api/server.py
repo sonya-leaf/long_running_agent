@@ -623,6 +623,18 @@ async def _relay_once(
 
     progressed = False
 
+    for job_id, scheduler_id in registry.pending_completions():
+        try:
+            await tc.notify_completion(job_id, scheduler_id)
+        except Exception as exc:
+            logger.warning(
+                "Will retry job_done for %s on %s: %s", job_id, scheduler_id, exc
+            )
+            continue
+
+        registry.confirm_completion(job_id)
+        progressed = True
+
     for d in registry.pending_deliveries():
         if deliveries is not None and d["event_id"] in deliveries:
             continue

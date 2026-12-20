@@ -1,15 +1,109 @@
 import asyncio
 import json
 from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 from temporalio import workflow
+from temporalio.exceptions import ApplicationError
 
 from src import models
 from src.models import ExternalEvent, JobState
-from src.orchestration.job import ResearchJobWorkflow, _StepsExceeded
+from src.orchestration.activities import Activities
+from src.orchestration.job import (
+    ResearchJobWorkflow,
+    _Cancelled,
+    _DeadlineExceeded,
+    _StepsExceeded,
+)
+
+
+@pytest.fixture
+def scheduler_signal(monkeypatch):
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    job = ResearchJobWorkflow(models.JobSpec("j", "u"))
+    parent = SimpleNamespace(workflow_id="scheduler")
+    handle = SimpleNamespace(signal=AsyncMock())
+    sleep = AsyncMock()
+
+    job._deadline = now + timedelta(seconds=60)
+    monkeypatch.setattr(workflow, "now", lambda: now)
+    monkeypatch.setattr(workflow, "info", lambda: SimpleNamespace(parent=parent))
+    monkeypatch.setattr(workflow, "get_external_workflow_handle", lambda _: handle)
+    monkeypatch.setattr(workflow, "patched", lambda _: True)
+    monkeypatch.setattr(workflow, "logger", Mock())
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+
+    return job, handle.signal, sleep
+
+
+@pytest.mark.parametrize("name", ["job_waiting", "job_resumed", "job_done"])
+def test_scheduler_signal_retries_with_same_job_id(scheduler_signal, name):
+    job, signal, sleep = scheduler_signal
+
+    signal.side_effect = [ApplicationError("unavailable"), None]
+    asyncio.run(job._notify_parent(name))
+
+    assert signal.await_args_list == [call(name, "j"), call(name, "j")]
+    sleep.assert_awaited_once_with(1)
+
+
+def test_completion_is_deferred_even_after_cancellation(scheduler_signal, monkeypatch):
+    job, signal, sleep = scheduler_signal
+    defer = AsyncMock()
+
+    job.cancel_requested = True
+    monkeypatch.setattr(job, "_exec", defer)
+    signal.side_effect = ApplicationError("unavailable")
+    asyncio.run(job._notify_parent("job_done"))
+
+    assert signal.await_count == 3
+    assert sleep.await_args_list == [call(1), call(2)]
+    defer.assert_awaited_once_with(Activities.defer_completion, "j", "scheduler")
+
+
+@pytest.mark.parametrize("name", ["job_waiting", "job_resumed"])
+def test_unconfirmed_slot_change_stops_job(scheduler_signal, name):
+    job, signal, _ = scheduler_signal
+
+    signal.side_effect = ApplicationError("unavailable")
+
+    with pytest.raises(RuntimeError, match=name):
+        asyncio.run(job._notify_parent(name))
+
+    assert signal.await_count == 3
+
+
+@pytest.mark.parametrize("reason", [_Cancelled, _DeadlineExceeded])
+def test_slot_retry_stops_at_boundary(scheduler_signal, reason):
+    job, signal, sleep = scheduler_signal
+
+    def interrupt(delay):
+        if reason is _Cancelled:
+            job.cancel_requested = True
+        else:
+            job._deadline = workflow.now()
+
+    signal.side_effect = ApplicationError("unavailable")
+    sleep.side_effect = interrupt
+
+    with pytest.raises(reason):
+        asyncio.run(job._notify_parent("job_resumed"))
+
+    signal.assert_awaited_once()
+
+
+def test_old_failed_signal_replays_without_new_timer(scheduler_signal, monkeypatch):
+    job, signal, sleep = scheduler_signal
+
+    monkeypatch.setattr(workflow, "patched", lambda _: False)
+    signal.side_effect = ApplicationError("unavailable")
+    asyncio.run(job._notify_parent("job_done"))
+
+    signal.assert_awaited_once()
+    sleep.assert_not_awaited()
 
 
 def test_max_steps_enforced():
