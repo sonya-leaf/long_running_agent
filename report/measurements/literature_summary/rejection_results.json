@@ -2,62 +2,62 @@
   "rejection": {
     "overall": {
       "n": 40,
-      "wait_p50": 0.11897397041320801,
-      "wait_p95": 0.2902565479278564,
-      "max_wait": 0.34571099281311035,
-      "complete_p50": 1.8824830055236816,
-      "complete_p95": 2.4344515323638913,
-      "rejected": 31,
+      "wait_p50": 0.12101209163665771,
+      "wait_p95": 0.21490581035614015,
+      "max_wait": 0.21645808219909668,
+      "complete_p50": 1.4615401029586792,
+      "complete_p95": 1.597196638584137,
+      "rejected": 32,
       "expired": 0,
       "cancelled": 0,
-      "succeeded": 9,
-      "completed": 9,
-      "throughput_per_s": 1.6944946874578326
+      "succeeded": 8,
+      "completed": 8,
+      "throughput_per_s": 2.4517954819414225
     },
     "by_group": {
       "user0:short": {
-        "n_wait": 3,
-        "wait_p50": 0.1009068489074707,
-        "wait_p95": 0.3212305784225464,
-        "wait_max": 0.34571099281311035,
-        "n_complete": 3,
-        "complete_p50": 1.8824830055236816,
-        "complete_p95": 2.4525187253952025,
-        "complete_max": 2.5158560276031494
+        "n_wait": 2,
+        "wait_p50": 0.07963800430297852,
+        "wait_p95": 0.12133240699768066,
+        "wait_max": 0.12596511840820312,
+        "n_complete": 2,
+        "complete_p50": 1.3895339965820312,
+        "complete_p95": 1.5923913955688476,
+        "complete_max": 1.6149311065673828
       },
       "user1:short": {
-        "n_wait": 2,
-        "wait_p50": 0.12238061428070068,
-        "wait_p95": 0.17191704511642455,
-        "wait_max": 0.17742109298706055,
-        "n_complete": 2,
-        "complete_p50": 1.7966845035552979,
-        "complete_p95": 1.868984627723694,
-        "complete_max": 1.8770179748535156
+        "n_wait": 3,
+        "wait_p50": 0.15940213203430176,
+        "wait_p95": 0.2107524871826172,
+        "wait_max": 0.21645808219909668,
+        "n_complete": 3,
+        "complete_p50": 1.4089221954345703,
+        "complete_p95": 1.5487272977828979,
+        "complete_max": 1.5642611980438232
       },
       "user2:short": {
-        "n_wait": 4,
-        "wait_p50": 0.1355799436569214,
-        "wait_p95": 0.19884153604507443,
-        "wait_max": 0.20707488059997559,
-        "n_complete": 4,
-        "complete_p50": 1.9644824266433716,
-        "complete_p95": 2.268366003036499,
-        "complete_max": 2.312344789505005
+        "n_wait": 3,
+        "wait_p50": 0.1160590648651123,
+        "wait_p95": 0.20242662429809571,
+        "wait_max": 0.21202301979064941,
+        "n_complete": 3,
+        "complete_p50": 1.514158010482788,
+        "complete_p95": 1.5150542974472045,
+        "complete_max": 1.5151538848876953
       }
     },
     "completed_job_share_by_user": {
-      "user0": 0.333,
-      "user1": 0.222,
-      "user2": 0.444
+      "user0": 0.25,
+      "user1": 0.375,
+      "user2": 0.375
     },
     "processed_work_share_by_user": {
-      "user0": 0.306,
-      "user1": 0.228,
-      "user2": 0.465
+      "user0": 0.247,
+      "user1": 0.379,
+      "user2": 0.374
     },
-    "offer_delay_p95": 0.0067,
-    "admission_latency_p95": 6.42116,
+    "offer_delay_p95": 0.00146,
+    "admission_latency_p95": 2.86128,
     "max_in_flight": 64,
     "http_retries": 0,
     "policy": "fifo",
@@ -74,15 +74,15 @@
       "user2"
     ],
     "rollover_count": 1,
-    "rejected_api_429": 31,
+    "rejected_api_429": 32,
     "concurrency_violations": [],
     "snapshot_file": "snapshots_rejection.csv",
     "max_queue_len": 0.0,
     "max_oldest_queued_age": 0.0,
     "processed_work_seconds_by_user": {
-      "user0": 0.61,
-      "user1": 0.454,
-      "user2": 0.927
+      "user0": 0.402,
+      "user1": 0.618,
+      "user2": 0.61
     },
     "during_overload_work_share_by_user": null,
     "during_overload_running_total": 0,

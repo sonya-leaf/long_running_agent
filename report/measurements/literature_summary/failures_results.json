@@ -2,7 +2,7 @@
   "scenario": "literature_summary",
   "S0_baseline_no_failure": {
     "state": "SUCCEEDED",
-    "completion_seconds": 4.037,
+    "completion_seconds": 2.873,
     "publications": 1,
     "attempts": {
       "plan_search": [
@@ -31,57 +31,57 @@
       {
         "step": "publish",
         "attempt": 1,
-        "duration_s": 0.5733951319998596,
+        "duration_s": 0.40605535200302256,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:00:31.523125+00:00"
+        "finished_iso": "2026-12-21T21:57:19.367941+00:00"
       },
       {
         "step": "save_report",
         "attempt": 1,
-        "duration_s": 0.0006966029995965073,
+        "duration_s": 0.0004294910031603649,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:00:30.891693+00:00"
+        "finished_iso": "2026-12-21T21:57:18.936520+00:00"
       },
       {
         "step": "summarize_papers",
         "attempt": 1,
-        "duration_s": 0.4011409970007662,
+        "duration_s": 0.4013772589969449,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:00:30.532112+00:00"
+        "finished_iso": "2026-12-21T21:57:18.748465+00:00"
       },
       {
         "step": "outline_summary",
         "attempt": 1,
-        "duration_s": 0.40042969999922207,
+        "duration_s": 0.4011893510032678,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:00:30.079996+00:00"
+        "finished_iso": "2026-12-21T21:57:18.321852+00:00"
       },
       {
         "step": "review_papers",
         "attempt": 1,
-        "duration_s": 0.40124927400029264,
+        "duration_s": 0.4007549080051831,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:00:29.631817+00:00"
+        "finished_iso": "2026-12-21T21:57:17.885749+00:00"
       },
       {
         "step": "search",
         "attempt": 1,
-        "duration_s": 0.4020387149994349,
+        "duration_s": 0.40178418700088514,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:00:29.013344+00:00"
+        "finished_iso": "2026-12-21T21:57:17.429143+00:00"
       },
       {
         "step": "plan_search",
         "attempt": 1,
-        "duration_s": 0.4013156290002371,
+        "duration_s": 0.4009896839997964,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:00:28.417312+00:00"
+        "finished_iso": "2026-12-21T21:57:17.003344+00:00"
       }
     ]
   },
   "S1_transient_retry_success": {
     "state": "SUCCEEDED",
-    "completion_seconds": 5.096,
+    "completion_seconds": 3.934,
     "publications": 1,
     "attempts": {
       "plan_search": [
@@ -111,58 +111,58 @@
       {
         "step": "publish",
         "attempt": 2,
-        "duration_s": 0.6401761920005811,
+        "duration_s": 0.4075143649970414,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:00:41.993635+00:00"
+        "finished_iso": "2026-12-21T21:57:25.980377+00:00"
       },
       {
         "step": "publish",
         "attempt": 1,
-        "duration_s": 1.7718000890454277e-05,
+        "duration_s": 9.659001079853624e-06,
         "outcome": "failed",
-        "finished_iso": "2026-12-19T12:00:40.309543+00:00"
+        "finished_iso": "2026-12-21T21:57:24.550305+00:00"
       },
       {
         "step": "save_report",
         "attempt": 1,
-        "duration_s": 0.0008705939999344992,
+        "duration_s": 0.00039778900099918246,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:00:40.129462+00:00"
+        "finished_iso": "2026-12-21T21:57:24.531971+00:00"
       },
       {
         "step": "summarize_papers",
         "attempt": 1,
-        "duration_s": 0.4025210820000211,
+        "duration_s": 0.40114154599723406,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:00:39.827239+00:00"
+        "finished_iso": "2026-12-21T21:57:24.374920+00:00"
       },
       {
         "step": "outline_summary",
         "attempt": 1,
-        "duration_s": 0.4005677109998942,
+        "duration_s": 0.40042014599748654,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:00:39.363804+00:00"
+        "finished_iso": "2026-12-21T21:57:23.952289+00:00"
       },
       {
         "step": "review_papers",
         "attempt": 1,
-        "duration_s": 0.4014747419987543,
+        "duration_s": 0.40021829600300407,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:00:38.857154+00:00"
+        "finished_iso": "2026-12-21T21:57:23.528005+00:00"
       },
       {
         "step": "search",
         "attempt": 1,
-        "duration_s": 0.4023088359990652,
+        "duration_s": 0.401803483000549,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:00:38.383176+00:00"
+        "finished_iso": "2026-12-21T21:57:23.105151+00:00"
       },
       {
         "step": "plan_search",
         "attempt": 1,
-        "duration_s": 0.40066303300045547,
+        "duration_s": 0.4009368260012707,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:00:37.917776+00:00"
+        "finished_iso": "2026-12-21T21:57:22.669647+00:00"
       }
     ]
   },
@@ -175,7 +175,7 @@
       2
     ],
     "max_attempts_configured": 2,
-    "completion_seconds": 1.572,
+    "completion_seconds": 1.644,
     "publications": 0,
     "attempts": {
       "plan_search": [
@@ -190,23 +190,23 @@
       {
         "step": "search",
         "attempt": 2,
-        "duration_s": 8.96299934538547e-06,
+        "duration_s": 1.5209996490739286e-05,
         "outcome": "failed",
-        "finished_iso": "2026-12-19T12:00:49.020087+00:00"
+        "finished_iso": "2026-12-21T21:57:31.773071+00:00"
       },
       {
         "step": "search",
         "attempt": 1,
-        "duration_s": 8.810999133856967e-06,
+        "duration_s": 1.0962998203467578e-05,
         "outcome": "failed",
-        "finished_iso": "2026-12-19T12:00:48.004042+00:00"
+        "finished_iso": "2026-12-21T21:57:30.742171+00:00"
       },
       {
         "step": "plan_search",
         "attempt": 1,
-        "duration_s": 0.40092229100082477,
+        "duration_s": 0.4009474849954131,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:00:47.985963+00:00"
+        "finished_iso": "2026-12-21T21:57:30.713503+00:00"
       }
     ]
   },
@@ -214,7 +214,7 @@
     "state": "FAILED",
     "error": "permanent error: permanent error injected on step 'review_papers'",
     "review_papers_attempts": 1,
-    "completion_seconds": 1.089,
+    "completion_seconds": 1.009,
     "publications": 0,
     "attempts": {
       "plan_search": [
@@ -231,30 +231,30 @@
       {
         "step": "review_papers",
         "attempt": 1,
-        "duration_s": 9.821000276133418e-06,
+        "duration_s": 1.454199809813872e-05,
         "outcome": "failed",
-        "finished_iso": "2026-12-19T12:00:55.327340+00:00"
+        "finished_iso": "2026-12-21T21:57:36.540705+00:00"
       },
       {
         "step": "search",
         "attempt": 1,
-        "duration_s": 0.4021444230002089,
+        "duration_s": 0.40257909500360256,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:00:55.302988+00:00"
+        "finished_iso": "2026-12-21T21:57:36.502402+00:00"
       },
       {
         "step": "plan_search",
         "attempt": 1,
-        "duration_s": 0.4008125669988658,
+        "duration_s": 0.4009420049987966,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:00:54.875269+00:00"
+        "finished_iso": "2026-12-21T21:57:36.061246+00:00"
       }
     ]
   },
   "S4_lost_ack": {
     "state": "SUCCEEDED",
     "publish_attempts": 2,
-    "completion_seconds": 4.498,
+    "completion_seconds": 4.325,
     "publications": 1,
     "attempts": {
       "plan_search": [
@@ -284,58 +284,58 @@
       {
         "step": "publish",
         "attempt": 2,
-        "duration_s": 0.40094535400021414,
+        "duration_s": 0.40154822199838236,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:01:03.042664+00:00"
+        "finished_iso": "2026-12-21T21:57:42.909391+00:00"
       },
       {
         "step": "publish",
         "attempt": 1,
-        "duration_s": 0.4189231199998176,
+        "duration_s": 0.41052571299951524,
         "outcome": "failed",
-        "finished_iso": "2026-12-19T12:01:01.625757+00:00"
+        "finished_iso": "2026-12-21T21:57:41.475615+00:00"
       },
       {
         "step": "save_report",
         "attempt": 1,
-        "duration_s": 0.000796207999883336,
+        "duration_s": 0.0005191539967199787,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:01:01.187693+00:00"
+        "finished_iso": "2026-12-21T21:57:41.049618+00:00"
       },
       {
         "step": "summarize_papers",
         "attempt": 1,
-        "duration_s": 0.40116549400045187,
+        "duration_s": 0.40107786400039913,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:01:01.027994+00:00"
+        "finished_iso": "2026-12-21T21:57:40.906201+00:00"
       },
       {
         "step": "outline_summary",
         "attempt": 1,
-        "duration_s": 0.40036372099893924,
+        "duration_s": 0.4007995850042789,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:01:00.607533+00:00"
+        "finished_iso": "2026-12-21T21:57:40.468914+00:00"
       },
       {
         "step": "review_papers",
         "attempt": 1,
-        "duration_s": 0.4013823440000124,
+        "duration_s": 0.4003194609977072,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:01:00.186432+00:00"
+        "finished_iso": "2026-12-21T21:57:40.043186+00:00"
       },
       {
         "step": "search",
         "attempt": 1,
-        "duration_s": 0.4014202849994035,
+        "duration_s": 0.4020501740014879,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:00:59.649390+00:00"
+        "finished_iso": "2026-12-21T21:57:39.608823+00:00"
       },
       {
         "step": "plan_search",
         "attempt": 1,
-        "duration_s": 0.40070894499876886,
+        "duration_s": 0.4012501050019637,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:00:59.225169+00:00"
+        "finished_iso": "2026-12-21T21:57:39.168819+00:00"
       }
     ]
   },
@@ -347,11 +347,11 @@
     "offline_sha256": "274f6451aacadc2d131cb698e2cec390ba5ba1a67f8480795aa8dd091b910e0d",
     "published_sha256": "274f6451aacadc2d131cb698e2cec390ba5ba1a67f8480795aa8dd091b910e0d",
     "recovery": {
-      "kill_to_ready_s": 6.69,
-      "ready_to_first_activity_s": 4.35,
-      "ready_to_waiting_s": 4.19,
-      "ready_to_complete_s": 5.31,
-      "complete_s_from_kill": 12.01
+      "kill_to_ready_s": 5.99,
+      "ready_to_first_activity_s": 4.4,
+      "ready_to_waiting_s": 4.23,
+      "ready_to_complete_s": 5.34,
+      "complete_s_from_kill": 11.33
     },
     "attempts": {
       "plan_search": [
@@ -385,7 +385,7 @@
   },
   "S5_final": {
     "state": "SUCCEEDED",
-    "completion_seconds": 14.271,
+    "completion_seconds": 13.251,
     "publications": 1,
     "attempts": {
       "plan_search": [
@@ -414,51 +414,51 @@
       {
         "step": "publish",
         "attempt": 1,
-        "duration_s": 0.4185892839996086,
+        "duration_s": 0.4106379669974558,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:01:20.004773+00:00"
+        "finished_iso": "2026-12-21T21:57:58.386719+00:00"
       },
       {
         "step": "save_report",
         "attempt": 1,
-        "duration_s": 0.00035213800038036425,
+        "duration_s": 0.00043953499698545784,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:01:19.562124+00:00"
+        "finished_iso": "2026-12-21T21:57:57.944079+00:00"
       },
       {
         "step": "summarize_papers",
         "attempt": 1,
-        "duration_s": 0.40065076099926955,
+        "duration_s": 0.401082974000019,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:01:08.310494+00:00"
+        "finished_iso": "2026-12-21T21:57:47.435994+00:00"
       },
       {
         "step": "outline_summary",
         "attempt": 1,
-        "duration_s": 0.40085025900043547,
+        "duration_s": 0.4013051289948635,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:01:07.853249+00:00"
+        "finished_iso": "2026-12-21T21:57:47.011926+00:00"
       },
       {
         "step": "review_papers",
         "attempt": 1,
-        "duration_s": 0.4008479799995257,
+        "duration_s": 0.40081693500542315,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:01:07.412649+00:00"
+        "finished_iso": "2026-12-21T21:57:46.569918+00:00"
       },
       {
         "step": "search",
         "attempt": 1,
-        "duration_s": 0.4011128220008686,
+        "duration_s": 0.4012837350019254,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:01:06.967080+00:00"
+        "finished_iso": "2026-12-21T21:57:46.147125+00:00"
       },
       {
         "step": "plan_search",
         "attempt": 1,
-        "duration_s": 0.40086473599876626,
+        "duration_s": 0.40139182900020387,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:01:06.530123+00:00"
+        "finished_iso": "2026-12-21T21:57:45.710310+00:00"
       }
     ]
   },
@@ -492,16 +492,16 @@
       }
     },
     "recovery": {
-      "kill_to_ready_s": 7.3,
-      "ready_to_first_activity_s": 3.31,
-      "ready_to_waiting_s": 18.69,
-      "ready_to_complete_s": 22.36,
-      "complete_s_from_kill": 29.66
+      "kill_to_ready_s": 1.99,
+      "ready_to_first_activity_s": 8.68,
+      "ready_to_waiting_s": 23.96,
+      "ready_to_complete_s": 27.11,
+      "complete_s_from_kill": 29.1
     }
   },
   "S6_final": {
     "state": "SUCCEEDED",
-    "completion_seconds": 29.786,
+    "completion_seconds": 29.549,
     "publications": 1,
     "attempts": {
       "plan_search": [
@@ -531,51 +531,51 @@
       {
         "step": "publish",
         "attempt": 1,
-        "duration_s": 3.0240298099997744,
+        "duration_s": 3.0178681519973907,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:01:53.627735+00:00"
+        "finished_iso": "2026-12-21T21:58:30.678989+00:00"
       },
       {
         "step": "save_report",
         "attempt": 1,
-        "duration_s": 0.0007487410002795514,
+        "duration_s": 0.00036398299562279135,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:01:50.579554+00:00"
+        "finished_iso": "2026-12-21T21:58:27.644092+00:00"
       },
       {
         "step": "summarize_papers",
         "attempt": 1,
-        "duration_s": 3.0054876890008018,
+        "duration_s": 3.0054347940022126,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:01:50.333365+00:00"
+        "finished_iso": "2026-12-21T21:58:27.470429+00:00"
       },
       {
         "step": "outline_summary",
         "attempt": 1,
-        "duration_s": 3.00591970700043,
+        "duration_s": 3.006667127003311,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:01:47.287952+00:00"
+        "finished_iso": "2026-12-21T21:58:24.440998+00:00"
       },
       {
         "step": "review_papers",
         "attempt": 1,
-        "duration_s": 3.0061399259993777,
+        "duration_s": 3.0075704180053435,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:01:44.259463+00:00"
+        "finished_iso": "2026-12-21T21:58:21.394871+00:00"
       },
       {
         "step": "search",
         "attempt": 1,
-        "duration_s": 3.009842982999544,
+        "duration_s": 3.007539113998064,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:01:41.186292+00:00"
+        "finished_iso": "2026-12-21T21:58:18.343752+00:00"
       },
       {
         "step": "plan_search",
         "attempt": 2,
-        "duration_s": 3.0073176070000045,
+        "duration_s": 3.006245767996006,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:01:38.111743+00:00"
+        "finished_iso": "2026-12-21T21:58:15.309029+00:00"
       }
     ]
   },
@@ -596,7 +596,7 @@
         1
       ]
     },
-    "completion_seconds": 1.576,
+    "completion_seconds": 1.446,
     "publications": 0,
     "attempts": {
       "plan_search": [
@@ -613,23 +613,23 @@
       {
         "step": "review_papers",
         "attempt": 1,
-        "duration_s": 0.40156380200096464,
+        "duration_s": 0.40176789699762594,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:02:02.299397+00:00"
+        "finished_iso": "2026-12-21T21:58:36.335474+00:00"
       },
       {
         "step": "search",
         "attempt": 1,
-        "duration_s": 0.4017738059992553,
+        "duration_s": 0.4033225079983822,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:02:01.776201+00:00"
+        "finished_iso": "2026-12-21T21:58:35.897076+00:00"
       },
       {
         "step": "plan_search",
         "attempt": 1,
-        "duration_s": 0.40226618700035033,
+        "duration_s": 0.4008102600055281,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:02:01.332879+00:00"
+        "finished_iso": "2026-12-21T21:58:35.472264+00:00"
       }
     ]
   },
@@ -668,16 +668,16 @@
     "manual_signal_used": false,
     "boundary_type": "workflow_step_boundary_auto",
     "recovery": {
-      "kill_to_ready_s": 2.91,
-      "ready_to_first_activity_s": 11.01,
-      "ready_to_waiting_s": 12.96,
-      "ready_to_complete_s": 13.55,
-      "complete_s_from_kill": 16.46
+      "kill_to_ready_s": 1.96,
+      "ready_to_first_activity_s": 11.94,
+      "ready_to_waiting_s": 13.72,
+      "ready_to_complete_s": 14.32,
+      "complete_s_from_kill": 16.28
     }
   },
   "S8_final": {
     "state": "SUCCEEDED",
-    "completion_seconds": 18.078,
+    "completion_seconds": 18.004,
     "publications": 1,
     "attempts": {
       "plan_search": [
@@ -706,51 +706,51 @@
       {
         "step": "publish",
         "attempt": 1,
-        "duration_s": 0.4234152559984068,
+        "duration_s": 0.4109845079947263,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:02:26.508917+00:00"
+        "finished_iso": "2026-12-21T21:58:58.512729+00:00"
       },
       {
         "step": "save_report",
         "attempt": 1,
-        "duration_s": 0.0006921220010553952,
+        "duration_s": 0.0006691379967378452,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:02:26.067737+00:00"
+        "finished_iso": "2026-12-21T21:58:58.079320+00:00"
       },
       {
         "step": "summarize_papers",
         "attempt": 1,
-        "duration_s": 0.40102956499868014,
+        "duration_s": 0.40043144799710717,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:02:25.937384+00:00"
+        "finished_iso": "2026-12-21T21:58:57.876516+00:00"
       },
       {
         "step": "outline_summary",
         "attempt": 1,
-        "duration_s": 0.4010749159988336,
+        "duration_s": 0.40045281300263014,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:02:25.439897+00:00"
+        "finished_iso": "2026-12-21T21:58:57.452291+00:00"
       },
       {
         "step": "review_papers",
         "attempt": 1,
-        "duration_s": 0.40241167599924665,
+        "duration_s": 0.4013103560064337,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:02:24.849521+00:00"
+        "finished_iso": "2026-12-21T21:58:57.027970+00:00"
       },
       {
         "step": "search",
         "attempt": 1,
-        "duration_s": 0.40163513100014825,
+        "duration_s": 0.40196708899748046,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:02:24.422258+00:00"
+        "finished_iso": "2026-12-21T21:58:56.593779+00:00"
       },
       {
         "step": "plan_search",
         "attempt": 1,
-        "duration_s": 0.4007211220014142,
+        "duration_s": 0.4010498159987037,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:02:08.965664+00:00"
+        "finished_iso": "2026-12-21T21:58:41.078999+00:00"
       }
     ]
   },
@@ -760,7 +760,7 @@
     "creation_cap": 3,
     "restart_max_steps_env": 4,
     "honored_creation_config": true,
-    "completion_seconds": 12.457,
+    "completion_seconds": 12.446,
     "publications": 0,
     "attempts": {
       "plan_search": [
@@ -778,23 +778,23 @@
       {
         "step": "review_papers",
         "attempt": 1,
-        "duration_s": 0.40084361400113266,
+        "duration_s": 0.40155675300047733,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:02:44.293631+00:00"
+        "finished_iso": "2026-12-21T21:59:15.123525+00:00"
       },
       {
         "step": "search",
         "attempt": 1,
-        "duration_s": 0.40134316900002887,
+        "duration_s": 0.4022142139947391,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:02:43.873360+00:00"
+        "finished_iso": "2026-12-21T21:59:14.681446+00:00"
       },
       {
         "step": "plan_search",
         "attempt": 2,
-        "duration_s": 0.40085628499946324,
+        "duration_s": 0.40094819900696166,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T12:02:43.431787+00:00"
+        "finished_iso": "2026-12-21T21:59:14.201438+00:00"
       }
     ]
   }

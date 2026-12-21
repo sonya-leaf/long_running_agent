@@ -1,26 +1,23 @@
-# Seed 3 sampling diagnostics
+# Queue sampling intervals
 
-These are the first two pairs from the current evaluation. Both policies
-completed 200 jobs per run. In each pair the FIFO sampler missed the
-queue increase during the scheduled burst. The main comparison uses the
-third pair for both policies. The [report](../../REPORT.md#which-runs-qualified)
-explains the selection rule and the sensitivity check.
+All six primary runs are included in the [report](../../REPORT.md#sampling-and-interpretation).
+The chart uses dashed segments when consecutive scheduler observations are
+more than four seconds apart. Four intervals crossed this threshold.
 
-| Pair | Summary | FIFO samples | Round robin samples |
-| --- | --- | --- | --- |
-| First | [Results](pair_1/load_results.json) | [CSV](pair_1/snapshots_fifo_seed3.csv) | [CSV](pair_1/snapshots_fair_seed3.csv) |
-| Second | [Results](pair_2/load_results.json) | [CSV](pair_2/snapshots_fifo_seed3.csv) | [CSV](pair_2/snapshots_fair_seed3.csv) |
+| Trace | Last sample before gap (s) | Next sample (s) | Gap (s) | Queue before | Queue after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [FIFO, seed 1](../literature_summary/snapshots_fifo_seed1.csv) | 44.35 | 60.26 | 15.91 | 45 | 121 |
+| [Round robin, seed 1](../literature_summary/snapshots_fair_seed1.csv) | 48.70 | 55.93 | 7.23 | 96 | 130 |
+| [Round robin, seed 2](../literature_summary/snapshots_fair_seed2.csv) | 41.38 | 56.04 | 14.66 | 13 | 129 |
+| [FIFO, seed 3](../literature_summary/snapshots_fifo_seed3.csv) | 48.94 | 56.54 | 7.60 | 97 | 131 |
 
-Each directory contains the corresponding job CSVs. The timing gap affects
-the queue trace. The per-job timestamps remain available for calculating
-wait percentiles. To reproduce the sensitivity analysis, keep seeds 1 and
-2 from the [main comparison](../literature_summary/load_results.json) and
-substitute both seed 3 records from one directory at a time.
+To reproduce the table, subtract adjacent values of `t` in each snapshot
+CSV and keep differences above four seconds. Read the corresponding
+`queued` values directly from those rows. Each gap spans the end of the
+scheduled burst at 52.8 s. The queue could have reached a higher peak
+between observations.
 
-The repeat used the same Docker image, workload generator, seed and limits.
-The test server was restarted before the third pair. The following command
-writes a new pair to a separate directory without replacing the main batch.
-
-```sh
-docker compose run --rm runner experiments.run_load --both --seeds 3 --output-dir /app/report/measurements/seed3_repeat
-```
+The primary wait distributions use `started_iso` minus `created_iso` in the
+[per-job records](../literature_summary/README.md#reading-a-load-run).
+Every primary job has both timestamps. No sampling interval was filled
+in, and the same three seeds contribute to both policies.

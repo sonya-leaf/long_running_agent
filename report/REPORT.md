@@ -1,13 +1,13 @@
 # Fieldnotes | Reliability and scheduling of long-running reviews
 
-19 December 2026 · [Reproduce the experiments](../README.md#test-and-reproduce) · [Data and definitions](measurements/literature_summary/README.md) · [Report generator](../experiments/report_gen.py)
+22 December 2026 · [Reproduce the experiments](../README.md#test-and-reproduce) · [Data and definitions](measurements/literature_summary/README.md) · [Report generator](../experiments/report_gen.py)
 
 ## Findings
 
-**A real retrieval failure put recovery to the test.** Search needed two
-attempts in the live review. The workflow reused its plan, finished the
-review and published the approved text once. Retrieval accounted for
-86.8% of end-to-end time.
+**One search was enough for the live review.** The agent retrieved three
+arXiv papers, used three DeepSeek calls and published the approved draft
+once in 13.19 s. The model spent 6.90 s assessing the evidence and
+writing the draft, just over half of the total time.
 
 **The interruption point determined the extra work.** Killing the
 worker before planning finished added one planning attempt. Killing it
@@ -16,17 +16,18 @@ resulted in a second call and one logical registration.
 
 **Fair scheduling changed whose jobs had to wait.** Across three matched
 seeds, round robin reduced the mean per-class p95 wait for the two smaller
-tenants by 47.3%. The largest tenant's corresponding wait rose by 14.8%.
-The mean overall p95 increased from 61.92 s to 68.68 s. For this workload,
+tenants by 47.4%. The largest tenant's corresponding wait rose by 14.1%.
+The mean overall p95 increased from 63.80 s to 69.95 s. For this workload,
 round robin is a reasonable choice when protecting smaller tenants is the
 priority. FIFO had higher throughput.
 
 ## Environment and method
 
-This series started from empty application and Temporal volumes. The API
-reported zero submitted, running, waiting and completed jobs after startup.
-The old experiment outputs were removed before the first request. The
-experiments ran sequentially, including the two policies in each comparison.
+The experiments ran on 22 December 2026 in Moscow time (UTC+3). The
+machine started with empty Docker volumes and a fresh build. Interactive
+trials used the main workspace. The following measurements come from
+the isolated experiment runner. Each pair of policies ran sequentially.
+The JSON records use UTC for absolute timestamps.
 
 | Layer | Configuration used for this series |
 | --- | --- |
@@ -55,13 +56,13 @@ deterministic adapters for those two services. They exercised the same HTTP
 API, Temporal workflows, retries, timers, registry and publication receiver.
 An automated client submitted the approval events for these measurements.
 
-All 65 integration tests passed in 367.40 s. They exercise job
+The 65-test integration suite passed. It exercises job
 idempotency, durable event delivery, races, history rollover, deadlines
 and resource caps. The [teardown record](measurements/literature_summary/integration_cleanup.json)
 shows a successful exit and zero running workflows left on the suite's
-queue. The recovery and event experiments separately killed and replaced
-workers. The [unit tests](../tests/unit/) cover the scheduling logic,
-retry accounting and measurement functions in isolation.
+queue. The [140 unit tests](../tests/unit/) cover scheduling, retry
+accounting, deferred completion delivery and metric calculations. The fault and
+event experiments separately killed and replaced workers.
 
 ## Measurements
 
@@ -77,16 +78,16 @@ precision than the displayed values.
 
 | Scenario | Outcome | Total s | Started | Finished | Retried step · attempts | Publications |
 | --- | --- | --- | --- | --- | --- | --- |
-| S0 Baseline | SUCCEEDED | 4.04 | 7 | 7 | — | 1 |
-| S1 Transient failure | SUCCEEDED | 5.10 | 8 | 8 | publish ×2 | 1 |
-| S2 Retry limit | FAILED | 1.57 | 3 | 3 | search ×2 | 0 |
-| S3 Permanent error | FAILED | 1.09 | 3 | 3 | — | 0 |
-| S4 Lost publication ACK | SUCCEEDED | 4.50 | 8 | 8 | publish ×2 | 1 |
-| S5 Restart during approval | SUCCEEDED | 14.27 | 7 | 7 | — | 1 |
-| S6 Restart during planning | SUCCEEDED | 29.79 | 8 | 7 | plan_search ×2 | 1 |
-| S7 Step limit | FAILED | 1.58 | 3 | 3 | — | 0 |
-| S8 Restart after planning | SUCCEEDED | 18.08 | 7 | 7 | — | 1 |
-| S9 Changed worker settings | FAILED | 12.46 | 4 | 3 | plan_search ×2 | 0 |
+| S0 Baseline | SUCCEEDED | 2.87 | 7 | 7 | — | 1 |
+| S1 Transient failure | SUCCEEDED | 3.93 | 8 | 8 | publish ×2 | 1 |
+| S2 Retry limit | FAILED | 1.64 | 3 | 3 | search ×2 | 0 |
+| S3 Permanent error | FAILED | 1.01 | 3 | 3 | — | 0 |
+| S4 Lost publication ACK | SUCCEEDED | 4.33 | 8 | 8 | publish ×2 | 1 |
+| S5 Restart during approval | SUCCEEDED | 13.25 | 7 | 7 | — | 1 |
+| S6 Restart during planning | SUCCEEDED | 29.55 | 8 | 7 | plan_search ×2 | 1 |
+| S7 Step limit | FAILED | 1.45 | 3 | 3 | — | 0 |
+| S8 Restart after planning | SUCCEEDED | 18.00 | 7 | 7 | — | 1 |
+| S9 Changed worker settings | FAILED | 12.45 | 4 | 3 | plan_search ×2 | 0 |
 
 Started counts physical attempts recorded before the call. Finished includes successful and failed returns. A worker kill can leave an attempt without a duration. S5 compared the SHA-256 digests of the draft before shutdown, the copy read during the outage and the published report. All three matched.
 
@@ -94,17 +95,17 @@ S5, S6 and S8 have controls with matching delays. S5 uses S0. The [additional co
 
 | Run | Uninterrupted s | Restarted s | Difference s |
 | --- | --- | --- | --- |
-| S5 | 4.037 | 14.271 | +10.234 |
-| S6 | 18.587 | 29.786 | +11.199 |
-| S8 | 7.959 | 18.078 | +10.119 |
+| S5 | 2.873 | 13.251 | +10.378 |
+| S6 | 18.439 | 29.549 | +11.110 |
+| S8 | 7.810 | 18.004 | +10.194 |
 
 Recovery times in seconds. The S5 kill-to-ready interval includes the offline read. Only a live query counts as recovery.
 
 | Run | Kill → ready | Ready → first step | Ready → waiting | Ready → terminal | Extra calls |
 | --- | --- | --- | --- | --- | --- |
-| S5 | 6.69 | 4.35 | 4.19 | 5.31 | 0 |
-| S6 | 7.3 | 3.31 | 18.69 | 22.36 | 1 |
-| S8 | 2.91 | 11.01 | 12.96 | 13.55 | 0 |
+| S5 | 5.99 | 4.4 | 4.23 | 5.34 | 0 |
+| S6 | 1.99 | 8.68 | 23.96 | 27.11 | 1 |
+| S8 | 1.96 | 11.94 | 13.72 | 14.32 | 0 |
 
 ### External events
 
@@ -121,12 +122,12 @@ Recovery times in seconds. The S5 kill-to-ready interval includes the offline re
 
 | Observation | n | p50 s | p95 s | Max s |
 | --- | --- | --- | --- | --- |
-| Server · approval received → running | 30 | 0.048 | 0.07 | 0.099 |
-| Worker · cancel received → last step finished | 30 | 0.345 | 0.382 | 0.399 |
-| Server · cancel received → CANCELLED | 30 | 0.373 | 0.415 | 0.424 |
-| Client · approval → exit waiting | 31 | 0.091 | 0.126 | 0.149 |
-| Client · cancel → observed CANCELLED | 30 | 0.382 | 0.422 | 0.43 |
-| Client · cancel → persisted terminal status | 30 | 0.386 | 0.426 | 0.444 |
+| Server · approval received → running | 30 | 0.053 | 0.072 | 0.096 |
+| Worker · cancel received → last step finished | 30 | 0.34 | 0.382 | 0.399 |
+| Server · cancel received → CANCELLED | 30 | 0.375 | 0.415 | 0.431 |
+| Client · approval → exit waiting | 31 | 0.095 | 0.108 | 0.125 |
+| Client · cancel → observed CANCELLED | 30 | 0.385 | 0.432 | 0.445 |
+| Client · cancel → persisted terminal status | 30 | 0.386 | 0.432 | 0.445 |
 
 Of 79 deliveries, 1 repeated an event ID, 3 arrived too late for a decision and 5 arrived after closure. The log shows **0 invalid transitions** and **0 terminal mutations**. The outbox had 0 pending deliveries.
 
@@ -137,21 +138,21 @@ Each policy column averages three runs of 200 jobs. Rejections, timeouts, HTTP r
 | Metric | FIFO | Round robin |
 | --- | --- | --- |
 | Completed jobs | 200.00 | 200.00 |
-| Wait p50, s | 25.09 | 22.64 |
-| Wait p95, s | 61.92 | 68.68 |
-| Longest wait, s | 65.90 | 72.69 |
-| Jobs per second | 1.67 | 1.58 |
-| Largest queue | 124.67 | 131.00 |
-| Oldest queued job, s | 65.65 | 72.31 |
-| Peak steady queue | 0.67 | 0.67 |
-| Peak burst queue | 61.33 | 104.00 |
-| Drain after burst, s | 68.63 | 74.94 |
+| Wait p50, s | 25.47 | 24.04 |
+| Wait p95, s | 63.80 | 69.95 |
+| Longest wait, s | 67.52 | 74.55 |
+| Jobs per second | 1.65 | 1.57 |
+| Largest queue | 127.67 | 130.33 |
+| Oldest queued job, s | 67.26 | 74.28 |
+| Peak steady queue | 1.00 | 1.00 |
+| Peak burst queue | 90.67 | 71.00 |
+| Drain after burst, s | 69.77 | 76.44 |
 | Rejections | 0 | 0 |
 | Timeouts | 0 | 0 |
 | HTTP retries | 0 | 0 |
 | Cap violations | 0 | 0 |
 
-Compared with FIFO, round robin changed the mean of the per-class p95 waits by **-47.3% for Bob and Carol** and **+14.8% for Alice**. Each class and seed has equal weight in these comparisons. Across all jobs, the mean run-level p95 changed by +10.9% and throughput by -5.3%.
+Compared with FIFO, round robin changed the mean of the per-class p95 waits by **-47.4% for Bob and Carol** and **+14.1% for Alice**. Each class and seed has equal weight in these comparisons. Across all jobs, the mean run-level p95 changed by +9.6% and throughput by -5.2%.
 
 ![Queue length and running slots over time for seed 1](queue.svg)
 
@@ -161,25 +162,25 @@ Offer lag measures how late the driver started each request relative to its sche
 
 | Seed | Policy | n | Offer lag p95 ms | POST p95 s | Wait p50 s | Wait p95 s | Max s | Oldest s | Jobs/s | alice | bob | carol |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | fifo | 200 | 6.5 | 3.27 | 28.62 | 69.78 | 73.49 | 73.20 | 1.56 | 60.0% | 20.1% | 19.9% |
-| 1 | fair | 200 | 1.1 | 3.00 | 24.24 | 71.88 | 76.05 | 75.65 | 1.53 | 59.8% | 20.1% | 20.0% |
-| 2 | fifo | 200 | 0.8 | 2.72 | 23.77 | 59.40 | 63.76 | 63.54 | 1.71 | 60.0% | 20.0% | 20.0% |
-| 2 | fair | 200 | 0.8 | 1.13 | 21.98 | 68.11 | 72.36 | 71.99 | 1.60 | 60.0% | 20.0% | 20.0% |
-| 3 | fifo | 200 | 0.7 | 1.25 | 22.88 | 56.56 | 60.45 | 60.20 | 1.74 | 60.0% | 20.0% | 20.0% |
-| 3 | fair | 200 | 0.8 | 3.08 | 21.69 | 66.06 | 69.65 | 69.30 | 1.62 | 59.9% | 20.1% | 20.0% |
+| 1 | fifo | 200 | 1.5 | 2.03 | 25.87 | 64.36 | 67.71 | 67.50 | 1.64 | 60.1% | 20.0% | 19.9% |
+| 1 | fair | 200 | 1.1 | 2.91 | 26.76 | 73.32 | 78.55 | 78.29 | 1.52 | 60.0% | 20.0% | 20.0% |
+| 2 | fifo | 200 | 1.0 | 1.34 | 24.29 | 60.82 | 64.72 | 64.44 | 1.70 | 60.0% | 19.9% | 20.0% |
+| 2 | fair | 200 | 1.4 | 3.02 | 24.36 | 70.22 | 74.97 | 74.75 | 1.56 | 59.9% | 20.1% | 20.0% |
+| 3 | fifo | 200 | 0.9 | 1.65 | 26.24 | 66.23 | 70.11 | 69.85 | 1.61 | 59.7% | 19.9% | 20.4% |
+| 3 | fair | 200 | 1.1 | 1.21 | 21.01 | 66.32 | 70.11 | 69.80 | 1.61 | 59.9% | 20.0% | 20.1% |
 
-The largest p95 offer lag was 0.006 s for FIFO on seed 1. Paired runs share the same scheduled stream. Differences in actual dispatch and admission times also contribute to the observed waits.
+The largest p95 offer lag was 0.001 s for FIFO on seed 1. Paired runs share the same scheduled stream. Differences in actual dispatch and admission times also contribute to the observed waits.
 
 Waiting time in seconds from creation to first execution. Counts sum the observations across seeds. Each time is the mean of three per-run statistics.
 
 | Tenant | Class | FIFO n | p50 | p95 | Max | Fair n | p50 | p95 | Max |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| alice | short | 180 | 19.50 | 62.31 | 65.67 | 180 | 37.46 | 70.58 | 72.38 |
-| alice | long | 180 | 25.65 | 59.42 | 64.90 | 180 | 45.24 | 69.15 | 71.80 |
-| bob | short | 60 | 32.00 | 61.08 | 61.91 | 60 | 14.34 | 32.52 | 33.51 |
-| bob | long | 60 | 30.71 | 61.13 | 64.52 | 60 | 11.78 | 32.25 | 34.03 |
-| carol | short | 60 | 19.43 | 58.41 | 62.58 | 60 | 10.65 | 30.55 | 32.11 |
-| carol | long | 60 | 19.77 | 58.40 | 62.74 | 60 | 12.76 | 30.56 | 32.66 |
+| alice | short | 180 | 19.90 | 64.01 | 67.30 | 180 | 38.84 | 71.97 | 74.24 |
+| alice | long | 180 | 25.94 | 60.63 | 66.55 | 180 | 46.15 | 70.23 | 73.57 |
+| bob | short | 60 | 32.41 | 62.80 | 63.79 | 60 | 14.85 | 33.16 | 34.32 |
+| bob | long | 60 | 31.37 | 62.97 | 66.04 | 60 | 12.84 | 32.99 | 34.81 |
+| carol | short | 60 | 19.87 | 60.01 | 64.33 | 60 | 11.04 | 31.52 | 33.13 |
+| carol | long | 60 | 20.44 | 59.99 | 64.26 | 60 | 13.70 | 31.58 | 33.32 |
 
 ### Additional overload experiments
 
@@ -187,26 +188,26 @@ The single burst uses whole-run work shares. Flow experiments use cumulative sha
 
 | Stream | Policy | n | Wait p95 s | Peak queue | HTTP retries | alice | bob | carol |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Single burst | fifo | 120 | 99.47 | 113.0 | 0 | 33.5% | 32.8% | 33.7% |
-| Single burst | fair | 120 | 86.55 | 111.0 | 0 | 33.2% | 33.4% | 33.3% |
-| Balanced flow | fifo | 120 | 39.54 | 87.0 | 0 | 33.2% | 33.6% | 33.2% |
-| Balanced flow | fair | 120 | 41.97 | 91.0 | 0 | 33.8% | 32.7% | 33.4% |
-| Imbalanced flow | fifo | 120 | 48.81 | 93.0 | 0 | 51.9% | 24.9% | 23.2% |
-| Imbalanced flow | fair | 120 | 55.03 | 91.0 | 0 | 35.6% | 33.4% | 31.0% |
+| Single burst | fifo | 120 | 90.15 | 113.0 | 0 | 33.4% | 33.3% | 33.3% |
+| Single burst | fair | 120 | 90.84 | 113.0 | 0 | 33.3% | 33.4% | 33.3% |
+| Balanced flow | fifo | 120 | 40.87 | 91.0 | 0 | 33.3% | 33.3% | 33.4% |
+| Balanced flow | fair | 120 | 42.03 | 89.0 | 0 | 34.0% | 32.7% | 33.2% |
+| Imbalanced flow | fifo | 120 | 50.67 | 88.0 | 0 | 52.3% | 24.9% | 22.9% |
+| Imbalanced flow | fair | 120 | 57.65 | 91.0 | 0 | 33.3% | 34.5% | 32.3% |
 
 The driver reuses the original creation key if HTTP 500 or 503 requires a retry. Each accepted job has exactly one publication in the registry.
 
-With the admission limit set to 4, the API returned **HTTP 429 for 31 of 40** requests. 9 succeeded and 0 expired.
+With the admission limit set to 4, the API returned **HTTP 429 for 32 of 40** requests. 8 succeeded and 0 expired.
 
 ### Live arXiv and DeepSeek
 
 [How do researchers evaluate retrieval-augmented generation?](measurements/literature_summary/example_summary.md) · [Per-call data](measurements/literature_summary/real_llm_results.json)
 
-2026-12-19 11:52:26 UTC · `deepseek-chat` · **SUCCEEDED** · 1 publication
+2026-12-21 22:30:53 UTC · `deepseek-chat` · **SUCCEEDED** · 1 publication
 
 | Papers | PDFs | Relevant | Calls | Input tokens | Output tokens | Total tokens | Model s | Total s |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 3 | 2 | 3 | 3 | 23,596 | 1,300 | 24,896 | 7.59 | 74.68 |
+| 3 | 3 | 3 | 3 | 33,659 | 1,556 | 35,215 | 7.67 | 13.19 |
 
 PDFs count papers with extracted text. The model also sees the abstracts. Model time sums response latencies. Total time includes retrieval, workflow coordination, approval and the final status check.
 
@@ -214,37 +215,39 @@ PDFs count papers with extracted text. The model also sees the abstracts. Model 
 
 ## Live review analysis
 
-The agent investigated how researchers evaluate retrieval-augmented
-generation. The [attempt history](measurements/literature_summary/real_llm_results.json)
-records one failure and seven completions. Search attempt one failed after
-30.064 s. Attempt two succeeded in 34.796 s. The history does not identify
-the cause of the first failure. The workflow reused its plan.
-The review decision accepted the retrieved evidence without a further
-search round.
+The [live run](measurements/literature_summary/real_llm_results.json)
+asked how researchers evaluate retrieval-augmented generation. All seven
+agent Activities completed on their first attempt. The model marked the
+three papers relevant and chose to draft immediately. The search budget
+still allowed a follow-up round.
 
 | Component | Elapsed time | Evidence |
 | --- | ---: | --- |
-| Retrieval, including the failed attempt | 64.860 s | Two attempts at one search step |
-| Model responses | 7.588 s | Three authenticated responses, 23,596 input and 1,300 output tokens |
-| Remaining wall time | 2.234 s | Includes retry backoff, orchestration, approval, storage and observation |
-| Total | 74.682 s | From submitting the job to observing terminal status |
+| Plan the query | 0.771 s | First DeepSeek response |
+| Retrieve evidence | 4.184 s | One arXiv search with three PDF excerpts |
+| Assess the papers and write the review | 6.900 s | DeepSeek responses of 2.890 s and 4.010 s |
+| Remaining wall time | 1.334 s | Coordination, local processing, approval, storage and observation |
+| Total | 13.189 s | Submission through observation of the final result |
 
-The three model calls took 0.896 s, 3.112 s and 3.580 s. No model step
-repeated. The provider returned usage counts without a billed amount.
-The search retry added a tool attempt and incurred no additional model call.
+Model calls accounted for 7.671 s (58.2%) of elapsed time. The three
+authenticated responses reported 33,659 input tokens and 1,556 output
+tokens. The provider supplied no billed amount. The client observed success
+0.580 s after initiating automatic approval. A human review would introduce a separate, variable delay.
 
 The [published review](measurements/literature_summary/example_summary.md)
-cites three papers. The retrieval log identifies two PDF excerpts and
-one abstract. Only the abstract was available for `2504.01346v4`. The
-agent considered all three sources relevant. The API reported success
-0.567 s after approval. Temporal returned the same outcome, and the
-receiver contained one registration under `job-c095274e6ada4c2a8bcd65928af02b41`.
+compares table question answering, industrial due diligence and regulatory
+question answering. All three sources supplied bounded PDF excerpts.
+For example, the excerpt on due diligence described human annotation and
+model judges but ended before the final results. The review distinguishes
+what the studies measured from scores that the excerpts could not establish.
 
-The runner compared the saved file and the published copy to the approved
-draft and recorded the draft's SHA-256 digest in the
-[run data](measurements/literature_summary/real_llm_results.json). Three sources,
-partial text and automated approval limit what this trial can say about
-scientific accuracy or coverage.
+The workflow and API both reported success. The receiver registered
+`job-810d7bc27c474c69beeba7a67fc806c1` once. The saved
+Markdown matches the recorded SHA-256 digest of the approved draft. The
+runner also checked the published text against that draft. These checks
+establish that publication preserved the text. A single query, partial
+documents and automatic approval leave scientific quality and coverage
+open to human review.
 
 ## Simulated recovery and idempotency
 
@@ -263,10 +266,10 @@ S2 set a lower limit to force exhaustion.
 
 | Check | Observation | Interpretation |
 | --- | --- | --- |
-| Transient publication failure, S1 | One failed attempt and one success. Completion took 5.096 s against 4.037 s for S0. | The retry added one physical call and 1.059 s to observed completion. |
+| Transient publication failure, S1 | One failed attempt and one success. Completion took 3.934 s against 2.873 s for S0. | The retry added one physical call and 1.061 s to observed completion. |
 | Exhausted search, S2 | The search would fail five times. The recorded cap stopped it after two attempts. | The terminal error named search and reported exhausted retries. No publication occurred. |
 | Permanent review error, S3 | Review failed on its first attempt. | The workflow stopped without spending another attempt on a permanent failure. |
-| Lost acknowledgment, S4 | The first call committed the publication and then returned an error. The second returned the stored registration. Total time was 4.498 s. | One extra call, zero duplicate logical side effects. The receiver rejects conflicting text for an existing key. |
+| Lost acknowledgment, S4 | The first call committed the publication and then returned an error. The second returned the stored registration. Total time was 4.325 s. | One extra call, zero duplicate logical side effects. The receiver rejects conflicting text for an existing key. |
 | Step budget, S7 and S9 | Both stopped after three logical steps. S9 restarted with a worker setting of four and repeated planning once. | Workflow history retained the original budget. A retry of an interrupted step does not consume another logical step. |
 
 A tool or model could have completed work remotely before a worker died.
@@ -285,17 +288,17 @@ lost attempt and delivery of a workflow task can all affect this interval.
 
 - **S5, waiting for approval.** The driver confirmed that the slot had
   been released, killed the worker and read the draft from SQLite. The
-  offline read is part of the 6.69 s kill-to-ready interval. A live query
-  observed the same pending approval 4.19 s after readiness. The next step
-  began at 4.35 s, following approval. No step was repeated.
+  offline read is part of the 5.99 s kill-to-ready interval. A live query
+  observed the same pending approval 4.23 s after readiness. The next step
+  began at 4.40 s, following approval. No step was repeated.
 - **S6, in-flight planning.** Attempt one started without a recorded
-  finish. Attempt two began 3.31 s after readiness. No subsequent step
+  finish. Attempt two began 8.68 s after readiness. No subsequent step
   repeated. Compared with an uninterrupted long job, the observed
-  end-to-end difference was 11.199 s.
+  end-to-end difference was 11.110 s.
 - **S8, between planning and search.** The worker died during a durable
-  five-second pause. Search started automatically 11.01 s after readiness.
+  five-second pause. Search started automatically 11.94 s after readiness.
   The log contains one planning attempt and one search attempt. The
-  control retained the same pause, and the difference was 10.119 s.
+  control retained the same pause, and the difference was 10.194 s.
 
 The [controls](measurements/literature_summary/controls_results.json)
 hold long steps at 3 s and short steps at 0.4 s. The S8 delay exceeds
@@ -328,8 +331,8 @@ deadline. Approving that ID yielded one publication.
 | Race | Evidence from the recorded timestamps | Outcome |
 | --- | --- | --- |
 | E5 | A barrier released publication, a repeated decision and cancellation within 1 ms. The publication call was already running. | Success with one publication. The first decision stayed fixed. |
-| E7 | Publication was in flight at the deadline, 2.000 s into the race. The terminal timestamp was 5.955 s. | Publication succeeded once despite the intervening deadline and cancellation request. |
-| E8 | The first decision and cancellation requests started at 4 ms and 3 ms. The deadline was at 49 ms. The terminal transition followed at 79 ms. | The job timed out without publishing. Both later mutation attempts left the result unchanged. |
+| E7 | Publication was in flight at the deadline, 1.998 s into the race. The terminal timestamp was 5.767 s. | Publication succeeded once despite the intervening deadline and cancellation request. |
+| E8 | The first decision and cancellation requests both started at 1 ms. The deadline was at 49 ms. The terminal transition followed at 55 ms. | The job timed out without publishing. Both later mutation attempts left the result unchanged. |
 
 Each race recorded exactly one terminal transition. In E8 the API reported
 `approved` and `cancel_requested`. The client start times do not establish
@@ -342,7 +345,7 @@ They do not estimate the probability of each outcome.
 
 The 30 approval jobs and 30 cancellation jobs were independent. Server
 latency starts when the HTTP handler timestamps the event. Approval
-reached the recorded `RUNNING` state within 70 ms at p95. The scheduler
+reached the recorded `RUNNING` state within 72 ms at p95. The scheduler
 can still require a resumed job to wait for a slot. The client series
 includes E1, bringing its approval count to 31, and includes HTTP response
 and polling time.
@@ -353,7 +356,7 @@ Activity ID and attempt. All 30 jobs went from `RUNNING` to `CANCELLED`.
 With a 400 ms simulated step, the last Activity finished at most 399 ms
 after HTTP receipt. In every sample the final step ended before the
 recorded terminal transition. Subtracting timestamps within each job
-gives a median delay of 27 ms from step finish to status recording.
+gives a median delay of 33 ms from step finish to status recording.
 
 An in-flight operation and its retry policy can finish before the workflow
 checks cancellation again. A late draft cannot trigger a new step beyond
@@ -394,67 +397,49 @@ tenant's fraction of measured Activity seconds, including retries. It
 excludes idle approval time. A long job can contribute more work than a
 short job even if both receive the same number of turns.
 
-### Which runs qualified
+### Sampling and interpretation
 
-We included runs with a sampled queue peak during the scheduled burst
-above the steady peak, a complete drain and at least 20 waits per tenant
-and class. We used the first complete pair for each seed. When either
-policy lacked enough queue observations during the burst, we reran both
-policies together. The decision used queue observations alone.
+All six runs met the same criteria. Each tenant and class contributed
+at least 20 waits, the sampled queue grew during the burst, and the
+backlog drained. The analysis uses all three pairs. No run was excluded.
 
-| Seed 3 pair | FIFO gap spanning the burst | First queue observation after the gap | FIFO p95, n=200 | Round robin p95, n=200 |
-| --- | --- | ---: | ---: | ---: |
-| [First](measurements/sampling_gap/pair_1/load_results.json) | 40.04–53.00 s | 132 | 57.65 s | 72.51 s |
-| [Second](measurements/sampling_gap/pair_2/load_results.json) | 39.98–56.36 s | 131 | 60.37 s | 65.26 s |
+The steady queue peaked at one in each run. The burst offered 12.5 jobs/s,
+well above observed full-run throughput of 1.52–1.70 jobs/s. Sampled peaks
+of 121–132 queued jobs occurred 53.53–60.26 s after the start. All came
+after the last scheduled arrival at 52.8 s. The API can still be admitting
+requests at this point. The time from burst end to a confirmed empty
+system ranged from 66.41 to 80.20 s.
 
-In both [excluded pairs](measurements/sampling_gap/README.md) all jobs
-completed. The FIFO samples missed the
-growth within the 40–52.8 s window. A zero recorded burst peak in these
-files reflects the lack of observations of that growth. It cannot be
-read as evidence of an empty queue throughout the burst. The two pairs
-remain available with their job records and snapshots.
+All 1,200 primary jobs succeeded and each produced one publication.
+None of the 6,794 scheduler samples exceeded either concurrency cap.
+Four intervals between samples exceeded four seconds. The [longest sampling gap](measurements/sampling_gap/README.md),
+from 44.35 to 60.26 s under FIFO on seed 1, spans the end of the burst.
+The observed queue rose from 45 to 121 across that gap. The dashed line
+connects observations and cannot establish the exact peak or its time.
+This also limits comparisons of within-burst peaks. Initial waits come
+directly from job timestamps and remain measurable across those gaps.
 
-We restarted the isolated test server before the third pair. The workload
-hash and limits were unchanged. Server warm-up and sampling gaps remain
-possible sources of variation. The primary table contains six runs, with
-each seed weighted equally.
-
-### Results and sensitivity to sampling
-
-In all six selected runs the steady queue peaked at zero or one. At
-12.5 scheduled jobs per second, the burst exceeded measured full-run
-throughput of 1.53–1.74 jobs per second. Every queue grew during the
-burst. Peak observations came 53.37–59.28 s after the start, after
-scheduled submissions ended. Pending admissions and delays in observing
-the scheduler can both contribute. The time from the end of the arrival
-stream to confirmed drain ranged from 63.86 to 79.10 s.
-
-All 1,200 primary jobs succeeded. No sampled state exceeded a concurrency
-limit. There were 6,850 samples across the six runs. The largest interval
-between successive samples was 14.74 s, so sample maxima are lower bounds
-on actual peaks. Polling alone cannot exclude short-lived violations.
-The scheduler also enforces slot limits at dispatch, and the integration
-suite exercises global and tenant caps.
-
-| Change under round robin | Short jobs | Long jobs | Matched comparisons |
+| Change in mean p95 under round robin | Short jobs | Long jobs | Matched comparisons |
 | --- | ---: | ---: | --- |
-| Alice | +8.27 s | +9.73 s | Higher p95 in all six |
-| Bob | −28.56 s | −28.88 s | Lower p95 in all six |
-| Carol | −27.86 s | −27.84 s | Lower p95 in all six |
+| Alice | +7.96 s | +9.60 s | Higher p95 in all six |
+| Bob | −29.64 s | −29.98 s | Lower p95 in all six |
+| Carol | −28.49 s | −28.68 s | Lower p95 in all six |
 
-These differences use the displayed mean p95 values in the tenant table.
-The same direction held for each seed separately. Alice submitted 60% of
-the jobs and consumed 59.8–60.0% of timed work over the full batches.
-Rotating between eligible tenants gave Bob and Carol earlier access to
-slots. Their jobs no longer had to wait behind the entire eligible FIFO
-backlog. With three seeds the estimates are descriptive.
+Differences above use the displayed class means. For the headline
+comparison, averaging the twelve unrounded p95 values for Bob and Carol
+(two users, two classes and three seeds) gives 61.44 s under FIFO and
+32.31 s under round robin. Alice's six values average 62.32 s and 71.10 s.
+These are means of group percentiles. The overall row instead computes
+one p95 across 200 jobs per run and then averages the three results.
+The reduction for Bob and Carol held on every seed, ranging from 43.4%
+to 52.4%. This range describes variation between trials.
 
-As a sensitivity check, substituting the first or second excluded pair
-for seed 3 changes the reduction for Bob and Carol to 46.6% or 49.2%.
-Alice's increase becomes 18.8% or 12.0%. The mean overall p95 still rises
-in both alternatives, by 13.7% or 8.3%. This check uses complete job
-timestamps from the excluded runs. Their missing queue observations are
-never filled in.
+Alice submitted 60% of the jobs and consumed 59.7–60.1% of measured work
+after drain. Rotation gave smaller tenants earlier access to slots. As
+their queues emptied, Alice could use at most three of four slots. The
+seed 1 plot shows this three-slot tail under round robin. The fourth slot
+could sit idle even with a backlog, which helps explain the throughput
+cost. With three seeds, these comparisons describe this workload.
 
 The scheduler has one priority level and does not preempt a segment.
 A short job may wait behind long jobs within its own tenant or until an
@@ -465,27 +450,27 @@ jobs from being displaced indefinitely.
 
 ### Additional pressure tests
 
-The 13 runs included in the tables account for 1,960 requests, 1,929
-successful jobs with one publication apiece, 31 rejections and no expired
-jobs. The four excluded runs add 800 successful jobs. The full collection
-therefore covers 2,760 load submissions across 17 runs.
+The 13 load runs cover 1,960 requests, 1,928 successes with one publication
+each, 32 rejections and zero expired jobs. The six primary runs account
+for 1,200 requests, the admission test for 40, and three additional pairs
+for 720.
 
 The [admission trial](measurements/literature_summary/rejection_results.json)
 offered 40 short requests at 50 ms intervals. With room for four unfinished
-jobs, the scheduler admitted nine over time as earlier work finished.
-Each succeeded with one registration. The 31 rejected requests returned
-HTTP 429 and generated no agent attempts or publications. The p95 response
-time across all 40 creation requests was 6.421 s. The p95 initial wait for
-the nine accepted jobs was 0.290 s. Admission can move a substantial wait
-to the HTTP interface even when the sampled queue is empty.
+jobs, the scheduler admitted eight over time as earlier work finished.
+The other 32 requests received HTTP 429. None started an agent step or
+produced a publication. The p95 response time across all 40 creation
+requests was 2.861 s. The p95 initial wait for the eight accepted jobs
+was 0.215 s. The sampled queue stayed empty. Measuring only queue length would
+miss delays at the HTTP interface.
 
 In the [single-burst trial](measurements/literature_summary/contention_results.json)
 all 120 arrivals had the same planned offset. Two global slots and one
 slot per tenant limited parallel work. Both policies served all three
-tenants. Round robin had a lower p95 initial wait in this pair. Only
-64 submissions could be in flight, so the p95 delay in starting an HTTP
-request was 1.784 s for FIFO and 3.145 s for round robin. The trial
-measures the combined effect of client pacing and server behavior.
+tenants. Initial p95 wait was 90.15 s for FIFO and 90.84 s for round robin.
+The client allowed 64 requests in flight, so the p95 delay in starting an
+HTTP request was 2.046 s and 2.041 s respectively. One pair reveals
+little difference between policies under these conditions.
 
 The two flow trials offered 120 jobs at 10 per second, with four global
 slots, up to two per tenant and room for 200 unfinished jobs. For each
@@ -494,20 +479,20 @@ set of slots and a backlog.
 
 - In the [balanced mix](measurements/literature_summary/sustained_results.json),
   all three tenants submitted 40 jobs. Each received between 32.7% and
-  33.8% of the work at the observation point. Both policies made progress
+  34.0% of the work at the observation point. Both policies made progress
   across all tenants.
 - In the [imbalanced mix](measurements/literature_summary/sustained_fairness_results.json),
   Alice submitted 72 jobs, Bob 24 and Carol 24. Bob and Carol together
-  received 48.1% of measured work under FIFO and 64.4% under round robin
-  at the observation point. Once the batches drained, their combined
-  shares converged to 36.3% and 36.2%. Service order changed the time
-  at which they made progress.
+  received 47.7% of measured work under FIFO and 66.7% under round robin
+  at the last full-capacity sample with a backlog. After drain both shares
+  were 36.2%. These combined shares use the recorded seconds before
+  rounding individual shares for the table.
 
-The aggregate p95 wait rose from 48.81 s to 55.03 s in that imbalanced
-pair. This is the cost of earlier service for smaller tenants in this
-trial. Cumulative shares are measured at different times in each run
-and depend on the class mix. One finite batch per policy cannot prove
-that a tenant will always progress under unbounded arrivals.
+The observation points differ. FIFO still had 26 queued jobs at 43.35 s,
+while round robin had 47 at 32.43 s. These cumulative shares describe
+progress at the same scheduler condition at different times. The aggregate
+p95 wait rose from 50.67 s to 57.65 s. A single finite pair cannot establish
+a maximum wait under continuous arrivals.
 
 ## Six design answers
 
@@ -522,7 +507,9 @@ that a tenant will always progress under unbounded arrivals.
    its delivery record atomically. A relay retries unresolved sends under
    their original IDs. A crash after sending can cause redelivery. Temporal
    replays committed workflow history. The SQLite and Temporal commits
-   remain separate.
+   remain separate. If the scheduler cannot receive a completion Signal
+   after three attempts, an Activity stores it in SQLite for the API relay.
+   The scheduler ignores duplicate completions for a finished job.
 3. **Which work can repeat?** An external call can finish without a durable
    acknowledgment. Activity timeouts and retry limits bound the repeated
    work. Replacing a file atomically avoids partial reports. A unique job

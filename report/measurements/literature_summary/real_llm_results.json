@@ -1,25 +1,25 @@
 {
   "scenario": "literature_summary",
   "request": "How do researchers evaluate retrieval-augmented generation?",
-  "created_iso": "2026-12-19T11:52:26.236115+00:00",
+  "created_iso": "2026-12-21T22:30:53.790787+00:00",
   "provider": "deepseek",
   "model": "deepseek-chat",
   "state": "SUCCEEDED",
-  "publication": "job-c095274e6ada4c2a8bcd65928af02b41",
+  "publication": "job-810d7bc27c474c69beeba7a67fc806c1",
   "publications": 1,
   "search": {
     "provider": "arxiv",
     "review_rounds": 0,
     "papers_reviewed": 3,
     "verdict": "ready",
-    "reason": "The three supplied papers collectively provide useful evidence on RAG evaluation: one industrial protocol combining human and LLM-judge annotation with statistical inference, one benchmark-based comparative evaluation of table-corpora RAG, and one domain-specific comparative accuracy evaluation. Coverage is limited for general-purpose RAG evaluation because only these supplied abstracts/excerpts are available and the third paper's evaluation section is truncated.",
+    "reason": "The supplied papers collectively cover benchmark-based comparison of RAG components and LLM backbones, hybrid human/LLM-judge evaluation with statistical inference, and domain-specific accuracy evaluation; no further search is needed for the broad question. Coverage is strongest on generation, retrieval, and reliability metrics, but limited on end-to-end evaluation protocols in the first and third papers and on non-zero-temperature repeated sampling outside the second paper.",
     "assessments": [
       {
         "authors": "Jiaru Zou, Dongqi Fu, Sirui Chen, Xinrui He, Zihao Li, Yada Zhu, Jiawei Han, Jingrui He",
         "id": "2504.01346v4",
         "retrieval_warning": "",
         "source_url": "https://arxiv.org/pdf/2504.01346v4",
-        "text_source": "abstract_only",
+        "text_source": "arxiv_pdf",
         "title": "RAG over Tables: Hierarchical Memory Index, Multi-Stage Retrieval, and Benchmarking"
       },
       {
@@ -43,27 +43,27 @@
       {
         "id": "2504.01346v4",
         "relevant": true,
-        "summary": "Abstract-only evidence. Proposes T-RAG for table-corpora retrieval and a MultiTableQA benchmark with 57,193 tables and 23,758 questions across three task types, sourced from real-world scenarios. Evaluation includes holistic comparisons over table retrieval, RAG, and table-to-graph representation-learning methods, reporting accuracy, recall, and running time, plus assessment of LLM inference upgrades under T-RAG. Limitation: no PDF text was supplied, so benchmark construction and metric definitions are not available in detail."
+        "summary": "The authors build a realistic cross-table benchmark, MultiTableQA, with 57,193 tables and 23,758 questions across table-fact verification, single-hop, and multi-hop table QA, and use it to evaluate RAG over table corpora. They compare table-retrieval methods, RAG methods, and table-to-graph representation-learning methods, reporting accuracy, recall, and running time; they also benchmark inference performance across LLM backbones. The supplied excerpt is truncated before the detailed experimental results, so the evidence supports the benchmark scope and reported comparison dimensions but not detailed metric definitions or numerical outcomes."
       },
       {
         "id": "2507.21753v1",
         "relevant": true,
-        "summary": "Abstract plus bounded PDF excerpt. Evaluates a production RAG assistant used in investment-fund due diligence with a protocol combining human annotations and LLM-Judge annotations. It targets failure modes including hallucinations, off-topic responses, failed citations, abstentions, language errors, and stochastic answers. The protocol generates 20 responses per question, splits responses into sentences, uses stratified sampling for human review, applies binary relevance and truthfulness labels, and uses programmatic checks for language, citations, and response rates. It reports using Prediction-Powered Inference (PPI)-inspired methods for statistically guaranteed performance estimates. Limitation: the supplied excerpt truncates the PPI section and later implementation details; partial answers and boilerplate language are explicitly not evaluated."
+        "summary": "This industrial due-diligence study proposes a hybrid evaluation protocol combining human annotation with LLM-judge annotation, inspired by Prediction-Powered Inference, to obtain performance measurements with statistical guarantees. It evaluates a production RAG system by generating multiple responses per question to account for stochasticity at non-zero temperature, splitting responses into sentences, and using stratified sampling for human annotation. Metrics cover response language, answer/abstention rates, functional citations, off-topic relevance, and sentence-level veracity/hallucination based on whether claims are deducible from cited sources. The paper reports that some metrics can be measured programmatically, while relevance and veracity require reasoning-based annotation; the supplied excerpt is truncated during the PPI discussion and does not include final numerical results or the full statistical procedure."
       },
       {
         "id": "2402.01717v1",
         "relevant": true,
-        "summary": "Abstract plus bounded PDF excerpt. Introduces QA-RAG for pharmaceutical regulatory compliance and evaluates it in comparative experiments against conventional RAG and other baselines, reporting improved accuracy. The supplied text describes evaluation of fine-tuned LLMs using BertScore precision, recall, and F1 on FDA regulatory Q&A data, with fine-tuned ChatGPT-3.5 Turbo ranking highest among the compared models. It also discusses comparing rerankers and the final answer agent. Limitation: the supplied excerpt ends at the start of the evaluation-metric section, so the complete comparative results, dataset construction for the main QA-RAG evaluation, and exact baseline comparisons are not available."
+        "summary": "The paper evaluates a domain-specific QA-RAG system for pharmaceutical regulatory compliance through comparative experiments, reporting improved accuracy over conventional RAG and other baselines. It also evaluates candidate generators with BertScore precision, recall, and F1 on official FDA question-answer data, and compares an LLM scoring agent with a BGE reranker for document relevance reranking. The supplied excerpt ends at the beginning of the experimentation and evaluation-metric section, so it supports the use of comparative accuracy and BertScore-based generation evaluation but does not provide complete downstream QA metric definitions or final QA-RAG results."
       }
     ],
     "search_budget_exhausted": false
   },
   "llm": {
     "calls": 3,
-    "prompt_tokens": 23596,
-    "completion_tokens": 1300,
-    "total_tokens": 24896,
-    "latency_seconds": 7.588,
+    "prompt_tokens": 33659,
+    "completion_tokens": 1556,
+    "total_tokens": 35215,
+    "latency_seconds": 7.671,
     "per_call": [
       {
         "provider": "deepseek",
@@ -72,25 +72,25 @@
         "authenticated": true,
         "prompt_tokens": 78,
         "completion_tokens": 11,
-        "latency": 0.896
+        "latency": 0.771
       },
       {
         "provider": "deepseek",
         "base_url": "https://api.deepseek.com",
         "model": "deepseek-chat",
         "authenticated": true,
-        "prompt_tokens": 11453,
-        "completion_tokens": 536,
-        "latency": 3.112
+        "prompt_tokens": 16475,
+        "completion_tokens": 598,
+        "latency": 2.89
       },
       {
         "provider": "deepseek",
         "base_url": "https://api.deepseek.com",
         "model": "deepseek-chat",
         "authenticated": true,
-        "prompt_tokens": 12065,
-        "completion_tokens": 753,
-        "latency": 3.58
+        "prompt_tokens": 17106,
+        "completion_tokens": 947,
+        "latency": 4.01
       }
     ]
   },
@@ -100,68 +100,61 @@
       {
         "step": "plan_search",
         "attempt": 1,
-        "duration_s": 0.8969074800006638,
+        "duration_s": 0.7720133760012686,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T11:52:27.280584+00:00"
+        "finished_iso": "2026-12-21T22:30:54.677500+00:00"
       },
       {
         "step": "search",
         "attempt": 1,
-        "duration_s": 30.063966874999096,
-        "outcome": "failed",
-        "finished_iso": "2026-12-19T11:52:57.370912+00:00"
-      },
-      {
-        "step": "search",
-        "attempt": 2,
-        "duration_s": 34.79641917800109,
+        "duration_s": 4.184080389000883,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T11:53:33.244308+00:00"
+        "finished_iso": "2026-12-21T22:30:58.894853+00:00"
       },
       {
         "step": "review_papers",
         "attempt": 1,
-        "duration_s": 3.113368091000666,
+        "duration_s": 2.8913045059962315,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T11:53:36.401231+00:00"
+        "finished_iso": "2026-12-21T22:31:01.831446+00:00"
       },
       {
         "step": "outline_summary",
         "attempt": 1,
-        "duration_s": 0.00018628799989528488,
+        "duration_s": 9.991800470743328e-05,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T11:53:36.436024+00:00"
+        "finished_iso": "2026-12-21T22:31:01.872473+00:00"
       },
       {
         "step": "summarize_papers",
         "attempt": 1,
-        "duration_s": 3.5809902179989876,
+        "duration_s": 4.011849612994411,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T11:53:40.061784+00:00"
+        "finished_iso": "2026-12-21T22:31:05.927933+00:00"
       },
       {
         "step": "save_report",
         "attempt": 1,
-        "duration_s": 0.0006403299994417466,
+        "duration_s": 0.0005488399983732961,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T11:53:40.429015+00:00"
+        "finished_iso": "2026-12-21T22:31:06.507407+00:00"
       },
       {
         "step": "publish",
         "attempt": 1,
-        "duration_s": 0.004299989001083304,
+        "duration_s": 0.0030276059987954795,
         "outcome": "completed",
-        "finished_iso": "2026-12-19T11:53:40.458175+00:00"
+        "finished_iso": "2026-12-21T22:31:06.529711+00:00"
       }
     ],
     "authenticated_request": true,
     "real_output_confirmed": true,
     "mock_difference": true,
     "mock_signature": "# Related work (simulated)",
-    "approved_sha256": "7d73bd09c83b8fe3f70b85fe099ccfb8b421faef111089138c486fff0c492302"
+    "approved_sha256": "fd3c9b88c7d8b4e9aa4b1048c0b35e8614447729baf216b7d9457478f767fa1e"
   },
-  "elapsed_seconds": 74.682,
-  "approval_to_terminal_seconds": 0.567,
+  "elapsed_seconds": 13.189,
+  "approval_to_terminal_seconds": 0.58,
   "report_path": "example_summary.md",
   "cost": null,
   "cost_reason": "The response includes token counts without a billed amount."
