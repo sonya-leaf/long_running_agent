@@ -8,8 +8,6 @@ from statistics import mean
 REPORT = Path(__file__).resolve().parents[1] / "report" / "REPORT.md"
 MEASUREMENTS = REPORT.parent / "measurements" / "literature_summary"
 CHART = REPORT.parent / "queue.svg"
-START = "<!-- AUTO-TABLES:START -->"
-END = "<!-- AUTO-TABLES:END -->"
 USERS = ("alice", "bob", "carol")
 POLICIES = ("fifo", "fair")
 SEEDS = (1, 2, 3)
@@ -107,7 +105,6 @@ def failures_table() -> str:
 
     return "\n\n".join(
         [
-            "### Recovery and idempotency",
             _table(
                 [
                     "Scenario",
@@ -122,9 +119,9 @@ def failures_table() -> str:
             ),
             "Started counts physical attempts recorded before the call. Finished "
             "includes successful and failed returns. A worker kill can leave an "
-            "attempt without a duration. S5 compared the SHA-256 digests of the "
+            "attempt without a duration. S5 compares the SHA-256 digests of the "
             "draft before shutdown, the copy read during the outage and the "
-            "published report. All three matched.",
+            "published report. All three match.",
             "S5, S6 and S8 have controls with matching delays. S5 "
             "uses S0. The [additional controls](measurements/literature_summary/"
             "controls_results.json) retain the long steps in S6 and the "
@@ -187,48 +184,57 @@ def events_table() -> str:
         latency.append((label, block["n"], block["p50"], block["p95"], block["max"]))
 
     em = data["event_metrics"]
+    repeats = em["redeliveries"]
+    repeat_label = "repeat delivery" if repeats == 1 else "repeat deliveries"
 
     return "\n\n".join(
         [
-            "### External events",
             _table(["Scenario", "Outcome", "Publications"], rows),
             _table(["Observation", "n", "p50 s", "p95 s", "Max s"], latency),
-            f"Of {em['total']} deliveries, {em['redeliveries']} repeated an event ID, "
-            f"{em['late']} arrived too late for a decision and {em['terminal_events']} "
-            "arrived after closure. The log shows "
+            f"The log includes {em['total']} deliveries, with "
+            f"{repeats} {repeat_label} of an existing event ID, "
+            f"{em['late']} late decisions and {em['terminal_events']} deliveries "
+            "after closure. It shows "
             f"**{em['invalid_transitions']} invalid "
             f"transitions** and **{em['terminal_mutations']} terminal mutations**. "
-            f"The outbox had {data['incomplete_deliveries']} pending deliveries.",
+            f"The outbox has {data['incomplete_deliveries']} pending deliveries.",
         ]
     )
 
 
 def policy_effect(runs: dict) -> str:
-    """Keep the interpretation consistent when a measurement is replaced."""
-
-    def difference(metric):
-        fifo, fair = (mean(map(metric, runs[p])) for p in POLICIES)
-
-        return (fair / fifo - 1) * 100
-
-    def tail(run, users):
+    def mean_wait(policy, users):
         return mean(
             group["wait_p95"]
+            for run in runs[policy]
             for key, group in run["by_group"].items()
             if key.split(":")[0] in users
         )
 
-    smaller = difference(lambda r: tail(r, ("bob", "carol")))
-    largest = difference(lambda r: tail(r, ("alice",)))
-    throughput = difference(lambda r: r["overall"]["throughput_per_s"])
-    aggregate = difference(lambda r: r["overall"]["wait_p95"])
+    def comparison(users):
+        fifo, fair = (mean_wait(policy, users) for policy in POLICIES)
+
+        return (
+            f"{fifo:.2f} s with FIFO to {fair:.2f} s with round robin "
+            f"({fair / fifo - 1:+.1%})"
+        )
+
+    def change(metric):
+        fifo, fair = (
+            mean(run["overall"][metric] for run in runs[p]) for p in POLICIES
+        )
+
+        return f"{fair / fifo - 1:+.1%}"
 
     return (
-        "Compared with FIFO, round robin changed the mean of the per-class "
-        f"p95 waits by **{smaller:+.1f}% for Bob and Carol** and "
-        f"**{largest:+.1f}% for Alice**. Each class and seed has equal weight "
-        "in these comparisons. Across all jobs, the mean run-level p95 changed "
-        f"by {aggregate:+.1f}% and throughput by {throughput:+.1f}%."
+        "For each policy, we calculate a separate p95 wait for each user "
+        "and job class in each run, then average those percentiles.\n\n"
+        f"- For **Bob and Carol combined**, the mean p95 goes from "
+        f"{comparison(('bob', 'carol'))}.\n"
+        f"- For **Alice**, it goes from {comparison(('alice',))}.\n\n"
+        "The overall p95 uses all 200 jobs in each run. Relative to FIFO, "
+        f"round robin changes the mean overall p95 by {change('wait_p95')} "
+        f"and mean throughput by {change('throughput_per_s')}."
     )
 
 
@@ -316,28 +322,19 @@ def load_tables() -> str:
 
             groups.append(row)
 
-    slowest = max(data.values(), key=lambda run: run["offer_delay_p95"])
-
-    policy_name = {"fair": "round robin", "fifo": "FIFO"}[slowest["policy"]]
-
     return "\n\n".join(
         [
-            "### Scheduling under a burst",
-            "Each policy column averages three runs of 200 jobs. Rejections, "
+            "Each policy column averages three runs of the same "
+            "[200-job workload](#workload). Rejections, "
             "timeouts, HTTP retries and violations are totals.",
             _table(header, rows),
-            policy_effect(runs),
             "![Queue length and running slots over time for seed 1](queue.svg)",
-            "The shaded band marks the planned burst. The top panel uses every "
-            "sample. The lower panel averages slot counts in two-second windows "
-            "and marks the final empty sample for each policy. Dashed segments "
-            "bridge observations more than four seconds apart. No samples "
-            "were imputed.",
-            "Offer lag measures how late the driver started each request "
-            "relative to its scheduled time. POST latency runs from the first "
-            "request to the admission response, including retries. "
-            "The last three columns show each "
-            "tenant’s share of timed Activity work.",
+            "Shading marks the planned burst. The chart shows every queue sample "
+            "and two-second averages of occupied slots. Dashed lines span gaps "
+            "longer than four seconds.",
+            "Offer lag measures the delay from scheduled to actual dispatch. "
+            "POST latency includes admission and any retries. The last three "
+            "columns show each tenant’s share of measured Activity time.",
             _table(
                 [
                     "Seed",
@@ -354,13 +351,9 @@ def load_tables() -> str:
                 ],
                 per_run,
             ),
-            f"The largest p95 offer lag was {slowest['offer_delay_p95']:.3f} s "
-            f"for {policy_name} on seed {slowest['seed']}. "
-            "Paired runs share the same scheduled stream. Differences in actual "
-            "dispatch and admission times also contribute to the observed waits.",
-            "Waiting time in seconds from creation to first execution. Counts sum the "
-            "observations across seeds. Each time is the "
-            "mean of three per-run statistics.",
+            "Wait runs from creation to first execution, in seconds. Counts "
+            "sum all three seeds. Each time column averages the three "
+            "per-run statistics.",
             _table(
                 [
                     "Tenant",
@@ -376,6 +369,7 @@ def load_tables() -> str:
                 ],
                 groups,
             ),
+            policy_effect(runs),
         ]
     )
 
@@ -418,7 +412,6 @@ def overload_table() -> str:
 
     return "\n\n".join(
         [
-            "### Additional overload experiments",
             "The single burst uses whole-run work shares. "
             "Flow experiments use cumulative "
             "shares at the last sample with full capacity and a backlog.",
@@ -438,10 +431,10 @@ def overload_table() -> str:
             "requires a retry. Each accepted job has exactly one publication "
             "in the registry.",
             "With the admission limit set to "
-            f"{rejection['queue_limit']}, the API returned "
+            f"{rejection['queue_limit']}, the API returns "
             f"**HTTP 429 for {rejection['rejected_api_429']} "
             f"of {overall['n']}** requests. "
-            f"{overall['succeeded']} succeeded and {overall['expired']} expired.",
+            f"{overall['succeeded']} jobs succeed and {overall['expired']} expire.",
         ]
     )
 
@@ -459,7 +452,6 @@ def real_llm_table() -> str:
 
     return "\n\n".join(
         [
-            "### Live arXiv and DeepSeek",
             f"[{data['request']}]({base}/{data['report_path']}) "
             f"· [Per-call data]({base}/real_llm_results.json)",
             f"{created:%Y-%m-%d %H:%M:%S UTC} · `{data['model']}` · "
@@ -626,34 +618,38 @@ def queue_chart() -> str:
     return "\n".join([*svg, "</g></svg>", ""])
 
 
-def build() -> str:
-    return "\n\n".join(
-        [
-            START,
-            failures_table(),
-            events_table(),
-            load_tables(),
-            overload_table(),
-            real_llm_table(),
-            END,
-        ]
-    )
+def build(text: str) -> str:
+    sections = {
+        "recovery": failures_table,
+        "events": events_table,
+        "burst": load_tables,
+        "overload": overload_table,
+        "live": real_llm_table,
+    }
+
+    for name, render in sections.items():
+        start = f"<!-- AUTO-TABLES:{name}:START -->"
+        end = f"<!-- AUTO-TABLES:{name}:END -->"
+
+        if text.count(start) != 1 or text.count(end) != 1:
+            raise SystemExit(f"REPORT.md requires one marker pair for {name}")
+
+        before, _, remaining = text.partition(start)
+        current, marker, after = remaining.partition(end)
+
+        if not marker or "<!-- AUTO-TABLES:" in current:
+            raise SystemExit(f"Invalid marker order in REPORT.md for {name}")
+
+        text = f"{before}{start}\n\n{render()}\n\n{end}{after}"
+
+    return text
 
 
 def main() -> None:
-    text = REPORT.read_text(encoding="utf-8")
-
-    before, _, remaining = text.partition(START)
-
-    _, marker, after = remaining.partition(END)
-
-    if not marker:
-        raise SystemExit("REPORT.md is missing the generated table markers")
-
-    section = build()
+    text = build(REPORT.read_text(encoding="utf-8"))
 
     CHART.write_text(queue_chart(), encoding="utf-8", newline="\n")
-    REPORT.write_text(before + section + after, encoding="utf-8", newline="\n")
+    REPORT.write_text(text, encoding="utf-8", newline="\n")
     print("Regenerated report/REPORT.md and report/queue.svg")
 
 

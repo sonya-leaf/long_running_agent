@@ -1,85 +1,67 @@
 # Fieldnotes
 
-A local workspace for **long-running literature reviews**. Submit a research
-question, inspect the draft, then approve, reject or cancel. Temporal keeps
-progress across worker restarts. A local publication service registers each
-approved report under a unique ID.
+Fieldnotes turns a research question into a literature review. The agent
+searches for papers, assesses the evidence and drafts a report. You decide
+whether to publish the draft as a local Markdown file.
 
-[Evaluation and charts](report/REPORT.md) · [Raw measurements](report/measurements/literature_summary/) · [Published example](report/measurements/literature_summary/example_summary.md) · [Assignment](task-long-running-agents-en.md)
-
-| Requirement | Reproduction | Evidence |
-| --- | --- | --- |
-| Recovery and publication deduplication | [Interrupt a worker or lose an acknowledgment](experiments/run_failures.py) | [10 scenarios and attempt counts](report/REPORT.md#recovery-and-idempotency) |
-| Events and cancellation | [Race decisions, deadlines and completions](experiments/run_events.py) | [Event outcomes and latencies](report/REPORT.md#external-events) |
-| Admission and fair scheduling | [Replay identical arrival streams](experiments/run_load.py) | [FIFO and round robin across three seeds](report/REPORT.md#scheduling-under-a-burst) |
-| Live model | [Run an isolated review](experiments/run_real_llm.py) | [DeepSeek usage and step history](report/measurements/literature_summary/real_llm_results.json) |
-| Reproducibility | [Rebuild the tables and chart](experiments/report_gen.py) | [Environment](report/REPORT.md#environment-and-method) and [design decisions](report/REPORT.md#six-design-answers) |
+[Live setup](#live-deepseek-review) · [Tests and experiments](#test-and-reproduce) · [Experiment report](report/REPORT.md) · [Published example](report/measurements/literature_summary/example_summary.md) · [Assignment](task-long-running-agents-en.md)
 
 ## QuickStart
 
-### 1. Prepare a clean checkout
+### 1. Build and start
 
-Install Docker Desktop or Docker Engine with Compose v2 and start the
-engine in Linux container mode. Open a terminal in the cloned directory
-containing `docker-compose.yml`. Keep ports 8000, 7233 and 8233 available.
-The first build needs internet access to download images and Python packages.
-The default review uses simulated papers and model responses. No API key,
-local Python installation or `.env` file is required.
+Use Docker Desktop or Docker Engine with Compose v2 and Linux containers.
+Start Docker, open the repository root (the directory with `docker-compose.yml`)
+and check that ports 8000, 7233 and 8233 are free. The first build downloads
+images and packages. The defaults simulate search and model responses, so
+you can start without a local Python installation, an API key or a `.env` file.
 
 ```sh
 docker compose version
 docker compose config --quiet
-```
-
-### 2. Build and start the services
-
-```sh
 docker compose up -d --build --wait
 docker compose ps
 docker compose exec api python -m src.cli load
 ```
 
-Expect a running worker, a healthy API and a healthy Temporal server.
-On a fresh workspace, `active_total` is zero and both providers are `mock`.
-If startup fails, inspect `docker compose logs --tail 100 api worker temporal`.
+On a fresh start, `active_total` is zero and both providers are `mock`.
+If startup fails, run `docker compose logs --tail 100 api worker temporal`.
 
-### 3. Publish your first review
+### 2. Publish a review
 
-1. Open [Fieldnotes](http://127.0.0.1:8000/) and select **Use example question**.
-2. Keep the default tenant, job class and deadline. Select **Start review**.
-3. When the job shows **Awaiting approval**, inspect the draft and its
-   sources. **Job activity** shows the duration of each attempt.
-4. Select **Approve & publish**. Wait for **Published** and download the
-   Markdown file. The report stays local.
-5. Select **New review** to try **Reject draft** or **Cancel job**.
-   Find a job by ID in [Temporal UI](http://127.0.0.1:8233/) to inspect
-   the workflow history.
+1. Open [Fieldnotes](http://127.0.0.1:8000/), select **Use example question**
+   and click **Start review**.
+2. At **Awaiting approval**, check the draft and sources. **Job activity**
+   shows individual attempts. Search for the job ID in [Temporal UI](http://127.0.0.1:8233/)
+   to inspect the workflow history.
+3. Select **Approve & publish**. At **Published**, download the Markdown file.
+   Use **New review** to try **Reject draft** or **Cancel job**.
 
-### 4. Try a worker restart
+### 3. Try a worker restart
 
-Use a workspace with no other active jobs. Start a review and wait for
-**Awaiting approval**. Run `docker compose stop worker`, then reload the
-dashboard. SQLite should serve the same draft in read-only mode. Run
-`docker compose start worker` and approve before the original deadline.
-The same job should finish with one publication. The [automated recovery
-scenarios](#test-and-reproduce) also interrupt work during an Activity.
+With one job awaiting approval, run `docker compose stop worker` and reload
+the dashboard. The scheduler becomes unavailable, but the draft remains
+readable from SQLite. Run `docker compose start worker` and approve the same
+draft before its original deadline. Expect one publication.
 
-### 5. Stop or resume
+### 4. Stop, resume or reset
 
-`docker compose down` stops the services and preserves the named volumes.
-Run `docker compose up -d --build --wait` to resume or apply code changes.
+| Action | Command |
+| --- | --- |
+| Stop the workspace and test services | `docker compose --profile tools stop` |
+| Resume the workspace | `docker compose up -d --wait` |
+| Rebuild after code changes | `docker compose up -d --build --wait` |
+| **Delete the workspace** | `docker compose --profile tools down --volumes` |
 
-For a **destructive reset**, first finish any active reviews and experiments.
-`docker compose --profile tools down --volumes` removes the project's
-Temporal history, job registry and local publications. The next startup
-creates empty volumes. The command leaves the private `.env` file, the
-submitted report and host-side experiment files in place.
+Keep `temporal-data` (history) and `harness-data` (registry, logs and reports)
+together. Deleting the volumes erases jobs and publications. The host files
+in `data/docker/report/`, `report/` and `.env` survive a reset.
 
 ## Terminal client
 
-The [CLI](src/cli.py) runs inside the API container. Submit a review, then
-replace `JOB_ID` with the printed ID and `APPROVAL_ID` with the value from
-`status`. Use a fresh request key for each new review.
+Run the [CLI](src/cli.py) inside the API container. Replace `JOB_ID` with the
+ID from `submit` and `APPROVAL_ID` with the approval ID from `status`.
+`--wait 60` polls for up to a minute until approval is needed or the job closes.
 
 ```sh
 docker compose exec api python -m src.cli submit "How is citation quality evaluated?" --key example-1
@@ -90,24 +72,23 @@ docker compose exec api python -m src.cli status JOB_ID --wait 60
 docker compose exec api python -m src.cli activity JOB_ID
 ```
 
-Use `reject` in place of `approve` to decline the draft, or `cancel JOB_ID`
-to stop a job. If a response is lost, retry with the same arguments and ID.
-The [API explorer](http://127.0.0.1:8000/docs) exposes the HTTP operations.
+Use `reject` in place of `approve` or run `cancel JOB_ID --event-id cancel-1`.
+Choose fresh keys and event IDs for a new review. Reuse the originals if a response is lost.
 
 ## Architecture and guarantees
 
-Temporal handles long waits, durable timers, retry backoff and replay on
-a replacement worker. Workflow code uses Temporal time and recorded inputs.
-Activities handle nondeterministic operations such as model calls, search,
-filesystem access and SQLite writes.
+Temporal records workflow history so a replacement worker can resume a job
+after a crash or a long wait. [Workflow code](src/orchestration/job.py) uses
+recorded inputs and Temporal time for deterministic replay. [Activities](src/orchestration/activities.py)
+handle calls to external services, file operations and database writes.
 
 ```mermaid
 flowchart LR
-    UI[Dashboard or client] --> API[FastAPI]
-    API -->|register and query| DB[(SQLite)]
+    Client[Dashboard, CLI or HTTP client] --> API[FastAPI]
+    API -->|register and read| DB[(SQLite)]
     API -->|submit| S[SchedulerWorkflow]
     S -->|start or grant slot| J[ResearchJobWorkflow]
-    API -->|approval or cancel| J
+    API -->|decision or cancel| J
     J -->|waiting, resumed, done| S
     J --> A[Worker Activities]
     A --> T[Search and LLM]
@@ -115,125 +96,134 @@ flowchart LR
     A -->|status and publication| DB
 ```
 
-| Concern | Durable owner and implementation |
-| --- | --- |
-| Progress | Temporal history stores commands, timers, Signals and completed Activity results. The [review](src/orchestration/job.py) and [scheduler](src/orchestration/scheduler.py) workflows carry the phase, intermediate outputs, deadline, decision, event history and limits across continue-as-new. |
-| HTTP registration | [JobRegistry](src/storage/registry.py) uses a local SQLite database in WAL mode. One transaction stores the job, its idempotency key and a pending submission. After a crash the API checks admission on startup and every two seconds, resubmitting the original ID if needed. A Signal acknowledgment or worker projection clears the pending row. |
-| Delivery | [FastAPI](src/api/server.py) commits the envelope and pending delivery together. If an active workflow is temporarily unavailable, the event stays pending. A relay retries on startup and with 1–5 s backoff. Temporal can accept a Signal before the workflow processes it. |
-| Side effects | [ReportStore](src/agent/publication.py) replaces a job-specific file atomically. The receiver registers one publication per job ID. An identical retry returns the original timestamp. Reusing the ID with different content fails permanently. |
-| Review access | SQLite stores a copy of the draft, correlation and evidence in the same transaction as the waiting state. If a live query fails, `status_source` is `snapshot` and the dashboard shows a read-only draft. Leaving the wait removes the temporary copy. Terminal projections preserve the final status and evidence. |
-| Observability | `structured.log` records transitions, events and Activity starts and finishes. Join on `job_id`, then use `run_id`, `activity_id` and `attempt` to distinguish retries from follow-up searches. Trace event deliveries by `event_id`. `correlated.log` captures step starts before fault injection. |
+- **Progress.** Temporal stores Signals, timers and completed Activity results.
+  Continue-As-New carries the job phase, evidence, draft, decision, deadline
+  and limits into a new history. The scheduler carries its queues and active jobs.
+- **Delivery.** The [SQLite registry](src/storage/registry.py) uses WAL mode.
+  It commits each job or deliverable event and its pending send in one transaction.
+  The [API relay](src/api/server.py) checks pending submissions at startup and
+  every two seconds. Event retries back off from 1 to 5 s. Delivery is at least
+  once. A Signal acknowledgment confirms receipt by Temporal. Poll for the job state.
+- **Read access.** The registry saves the draft, evidence and approval ID when
+  the job enters the wait. If a live query fails, the dashboard shows a read-only
+  snapshot (`status_source=snapshot`). Leaving the wait clears the temporary draft.
+- **Publication.** [ReportStore](src/agent/publication.py) replaces a job's file
+  atomically. The receiver registers one publication per job ID. An identical
+  retry returns the original timestamp. Conflicting content fails permanently.
+- **Tracing.** In `/app/data/structured.log`, filter by `job_id`. Use `run_id`,
+  `activity_id` and `attempt` to distinguish retries from new steps, and `event_id`
+  to trace delivery. `correlated.log` records step starts before fault injection.
+
+The API has no authentication. Tenant IDs control scheduling only. Keep the
+ports on loopback and use a trusted host.
 
 ### Workflow
 
-1. Plan one query from the request and retrieve papers. The live tool reads
-   arXiv abstracts and bounded PDF text when available.
-2. Review evidence. The model can propose distinct follow-up queries or move on.
-   A depleted budget produces a limited-evidence review. The workflow retains
-   queries, papers, per-paper notes and the reason for the decision.
-3. Build an outline and draft. The live summary must cite every included
-   paper by ID. The application adds reference URLs and evidence labels
-   from retrieval metadata. Human review is essential for judging whether
-   each claim follows from the cited evidence.
-4. Save the approved text and publish it locally. A rejected draft ends in
-   `FAILED` with an explicit reason.
+1. The [agent](src/agent/literature.py) plans one query. Live search retrieves
+   arXiv abstracts and PDF excerpts where available.
+2. The model assesses relevance and proposes follow-up queries or proceeds
+   to drafting. Each new round merges papers by ID and reassesses the full
+   set. If the search budget runs out, the review flags the evidence gap.
+3. The agent outlines and drafts the review. The live draft must cite exactly
+   the papers marked relevant. The application adds URLs and evidence labels.
+   The reviewer checks whether the sources support the claims.
+4. Approval lets the agent save and publish the draft. Rejection ends the job
+   in `FAILED` with a reason.
 
 ### States, deadlines and cancellation
 
-`QUEUED → RUNNING → WAITING_EVENT → RUNNING → SUCCEEDED` is the normal path.
-`FAILED`, `CANCELLED`, `TIMED_OUT` and `SUCCEEDED` are immutable terminal
-outcomes. `REJECTED` is a final admission decision before execution.
+`QUEUED → RUNNING → WAITING_EVENT → RUNNING → SUCCEEDED`
 
-- The absolute deadline starts at creation and includes queueing, approval
-  and waiting to reacquire a slot. Timers survive worker downtime.
-- The scheduler can cancel queued work. For a running job the worker checks
-  cancellation, then deadline, at safe boundaries. An in-flight operation
-  and its retry policy can finish first. A late draft cannot launch another
-  step after cancellation. A saved file may remain if publication never starts.
-- Temporal history orders concurrent signals and completions. The first valid
-  decision fixes the approval. Once the workflow receives cancellation,
-  further approval attempts leave the decision unchanged. Cancellation
-  can still stop the job before publication. Once publication starts,
-  success wins over a later cancellation or deadline. There is no automatic
-  compensation for a committed publication.
+- The deadline runs from creation through queueing, review and slot reacquisition.
+  `SUCCEEDED`, `FAILED`, `CANCELLED` and `TIMED_OUT` are final. `REJECTED`
+  means the scheduler refused admission before execution.
+- The scheduler can cancel queued work. At step boundaries the workflow checks
+  cancellation before expiry. An Activity and its retries can finish first.
+  A saved file may remain if cancellation prevents publication.
+- Temporal orders Signals, timers and results. The first valid decision is final.
+  Cancellation can still stop an approved job. If an in-flight publication
+  succeeds, the job succeeds even if cancellation or expiry intervened.
 
 ### Resource control and fairness
 
-The scheduler reserves capacity for one sequential execution segment per
-job. Approval releases both global and tenant slots. After approval a
-continuation competes for a slot alongside new jobs. `/load` counts it as
-queued while the job itself has left the approval state. A resumed job
-retains its original age. If several jobs arrive in the same workflow tick,
-new schedulers use recorded Signal order to break ties. Schedulers created
-before this change retain the former ID ordering to keep replay stable.
+The [scheduler](src/orchestration/scheduler.py) reserves a slot for each
+uninterrupted sequence of steps. Entering `WAITING_EVENT` frees both global
+and tenant slots. Approval returns the job to `RUNNING`, but `/load` counts it
+as queued until it regains a slot. It retains its original admission age.
 
-The job sends `job_waiting`, `job_resumed` and `job_done` to the scheduler
-by workflow ID, so a scheduler rollover does not change the destination.
-If Temporal reports a failed signal, the job retries after one second
-and then two seconds. Cancellation and expiry can stop a pending slot
-change. If all three attempts to report a wait or resume fail, the job
-fails and sends `job_done`.
-
-Completion delivery continues even after cancellation or expiry. After
-three failed sends, an Activity stores the job and scheduler IDs in
-SQLite. The API relay retries until Temporal accepts the signal. Repeated
-`job_done` signals release capacity only once. Recovery requires the
-registry, the API relay and a running scheduler with the recorded ID.
-The relay cannot reconstruct a deleted scheduler's state.
-
-| Setting | Default | Meaning |
+| Compose setting | Default | Effect |
 | --- | --- | --- |
-| `POLICY` | `fair` | Round robin across eligible tenants, oldest first within each. `fifo` selects the oldest eligible job globally. |
-| `MAX_CONCURRENCY` / `MAX_PER_USER` | 4 / 2 | Concurrent execution segments globally and per tenant |
-| `QUEUE_LIMIT` | 40 | All admitted unfinished jobs including approval waits |
-| `DEFAULT_DEADLINE_SECONDS` | 600 | End-to-end time budget |
-| `MAX_STEPS` / `MAX_EVENTS_PER_JOB` | 40 / 1000 | Step budget and event threshold for history rollover |
-| `REVIEW_SEARCH_MAX_ROUNDS` / `REVIEW_SEARCH_MAX_QUERIES` | 2 / 3 | Follow-up search rounds and queries per round |
-| `ACTIVITY_MAX_ATTEMPTS` / `ACTIVITY_START_TO_CLOSE` | 3 / 60 s | Physical attempts including the first, and timeout per attempt |
-| `ACTIVITY_INITIAL_INTERVAL` / `ACTIVITY_MAX_INTERVAL` | 1 s / 10 s | Retry delay doubles after each failure up to the cap |
-| `DELAY_SHORT_MAX` / `DELAY_LONG_MAX` | 0.4 / 3 s | Simulated delay per timed step |
+| `POLICY` | `fair` | Round robin across eligible tenants, oldest first within each. `fifo` takes the oldest eligible job globally. |
+| `MAX_CONCURRENCY` / `MAX_PER_USER` | 4 / 2 | Global and per-tenant execution slots |
+| `QUEUE_LIMIT` | 40 | Maximum unfinished jobs, including approval waits |
+| `DEFAULT_DEADLINE_SECONDS` | 600 | End-to-end deadline |
+| `MAX_STEPS` | 40 | Logical steps per job, excluding retries |
 
-There is one priority, `0`. A long segment can delay a short job. Round
-robin limits displacement when a tenant is eligible. It cannot provide a
-fixed waiting-time bound under overload. Jobs beyond capacity receive HTTP 429.
-The API also limits concurrent admission checks to eight. Clients can wait
-for an admission check before the scheduler sees their jobs.
+The API processes up to eight admission checks at once. Further requests
+wait for a check. Only a full `QUEUE_LIMIT` triggers HTTP 429. All jobs have
+priority 0. Dispatch is nonpreemptive. Same-tick arrivals follow Signal order.
+Older histories retain ID ordering for replay. The scheduler records its policy
+and limits at creation, so a restart preserves them.
 
-Transport errors, HTTP 408, 429 and 5xx are retryable. Other 4xx responses
-are permanent. Activity heartbeats share the attempt timeout. A lost
-response can repeat a physical request, including a billable model call.
-Live defaults limit each search to five results, each PDF to 16 MiB, 30
-pages and 20,000 extracted characters, and each completion to 4,096 tokens.
+Jobs send `job_waiting`, `job_resumed` and `job_done` to the scheduler by workflow
+ID. Failed sends retry after 1 s and 2 s. Cancellation or expiry can interrupt
+a slot change. Three failed attempts to report a slot change fail the job.
+If all three `job_done` attempts fail, an Activity saves the notification in
+SQLite for the API relay. Duplicate completions release capacity once.
+Recovery requires the original scheduler and registry.
+
+### Application limits
+
+The [application](src/config.py) also sets limits that the supplied Compose
+file does not expose through `.env`.
+
+- **Workflow.** History rolls over after 1,000 events. Simulated steps take
+  up to 0.4 s (short) or 3 s (long) of artificial delay.
+- **Search.** Each round returns up to five papers across all queries.
+  The agent can request up to two follow-up rounds of three queries each.
+  A lower `max_loop_iterations` limits the total rounds, including the first.
+- **Evidence.** Each PDF is limited to 16 MiB, 30 pages and 20,000 extracted
+  characters. Each model completion allows 4,096 tokens.
+
+[Activity retries](src/orchestration/execution.py) allow three attempts, with
+60 s start-to-close and heartbeat timeouts. Backoff starts at 1 s and doubles
+up to 10 s. Transport errors and HTTP 408, 429 and 5xx are retryable. Other
+4xx errors are permanent. A retry can incur another model charge.
 
 ## API
 
-Requests and responses use JSON except the Markdown download. [Input
-contracts](src/api/schemas.py) and [the Python client](src/api/client.py)
-are the quickest references when extending the app.
+Use [Swagger UI](http://127.0.0.1:8000/docs) to try the [request schemas](src/api/schemas.py).
+Responses are JSON except for the Markdown download.
 
-| Method and path | Behavior |
+| Endpoint | Purpose |
 | --- | --- |
-| `POST /jobs` | Create a review. Supply a unique `idempotency_key` for safe retries. |
-| `GET /jobs` | List the local status projections, with the original request. |
-| `GET /jobs/{job_id}` | Inspect live progress, deadline and `pending_approval_id`. The registry supplies a fallback during an outage. |
-| `GET /jobs/{job_id}/report` | Read the exact draft or published Markdown as plain text. HTTP 409 means unavailable. |
-| `GET /jobs/{job_id}/activity?limit=20` | Inspect the latest timed step attempts and event deliveries, each newest first. The limit applies independently to both lists (1–100). Event payloads are omitted. |
-| `POST /jobs/{job_id}/events` | Submit a correlated approval, cancellation or diagnostic event. |
-| `POST /jobs/{job_id}/cancel` | Convenience cancellation with a generated event ID. |
-| `GET /load` | Read scheduler counters, tenant usage, capacity and adapter names. |
+| `POST /jobs` | Submit a review |
+| `GET /jobs` | List local status records and requests |
+| `GET /jobs/{job_id}` | Read progress, deadline and `pending_approval_id` |
+| `GET /jobs/{job_id}/report` | Read the draft or publication as text, or 409 if unavailable |
+| `GET /jobs/{job_id}/activity?limit=20` | List recent attempts and deliveries, newest first, without event payloads. Limit 1–100 per list. |
+| `POST /jobs/{job_id}/events` | Send a decision, cancellation or diagnostic event |
+| `POST /jobs/{job_id}/cancel` | Cancel with a generated event ID |
+| `GET /load` | Inspect capacity, tenant usage and providers |
 
-Submit a job using the [API explorer](http://127.0.0.1:8000/docs) or the
-[terminal client](#terminal-client).
+### Submitting a job
 
-A new admission returns 202. The same key and payload return 200 with the
-original ID, even after completion. A changed payload returns 409. On 503,
-retry with the same key. A rejected submission keeps its ID. Use a fresh
-key to try again after capacity becomes available. Pick `short` or `long`,
-set `max_loop_iterations` to 1–20 (default 3), and specify either relative
-seconds or a timezone-aware ISO 8601 `deadline_iso`. Invalid inputs return 422.
+```json
+{"tenant_id": "alice", "request": "How is citation quality evaluated?", "idempotency_key": "review-1"}
+```
 
-An event consists of the `job_id` in the URL and these three body fields.
-Read the approval ID from a waiting job before sending this example.
+Optional fields include `job_class` (`short` by default, or `long`),
+`max_loop_iterations` (1–20, default 3) and either `deadline_seconds` or a
+timezone-aware ISO 8601 `deadline_iso`. Invalid input returns 422.
+
+A new admission returns 202. Without an explicit key, the API generates one
+per submission. The same key and payload return 200 with the original ID,
+even after completion. Changed input returns 409. After a 429, wait for
+capacity and submit with a new key.
+
+### Sending an event
+
+The URL identifies the job. For approval, copy `pending_approval_id` from its status.
 
 ```json
 {
@@ -243,43 +233,34 @@ Read the approval ID from a waiting job before sending this example.
 }
 ```
 
-- A decision can be `approve` or `reject`. A `cancel` event takes `{}`.
-  A `test_event` records a diagnostic payload without changing the state.
-  Payloads are limited to 8,192 serialized characters.
-- Event IDs are globally unique. Reuse an ID only for the identical job,
-  type and payload. The same envelope is deduplicated. A conflict returns
-  409. On 503 the outbox may still deliver the event, so retry its original ID.
-- Invalid queued events and terminal events receive a final outcome in
-  the registration transaction. A crash before the HTTP response leaves
-  no outgoing signal for these envelopes.
-- An early approval is ineligible even if replayed during a later wait.
-  A queued approval returns 409. Wrong correlations and late or terminal
-  deliveries have explicit outcomes. Poll the job for the resulting state.
+- Decisions are `approve` or `reject`. Send `{}` for `cancel`. A `test_event`
+  records diagnostics without changing state. Payloads allow 8,192 serialized characters.
+- Event IDs are globally unique. Repeating the same envelope is safe. Changing
+  the job, type or payload under the same ID returns 409. After a 503, retry
+  with the original event ID or submission key because delivery may still succeed.
+- Approval while queued returns 409. Early decisions stay invalid on replay.
+  Mismatched, late and post-completion decisions cannot change the job.
 
 ## Test and reproduce
 
-Build the image using [QuickStart](#quickstart). Run commands sequentially
-from the repository root. Tests and simulations use mock providers.
+After [building the image](#quickstart), run these commands in order.
+`checks` runs Ruff and unit tests offline. `runner` runs integration tests by
+default. Each suite uses separate API and worker processes, a fresh SQLite
+registry and a unique task queue on the in-memory `test-temporal` server.
 
 ```sh
 docker compose run --rm checks
 docker compose run --rm runner
 ```
 
-`checks` runs Ruff and the unit tests offline.
-`runner` starts the integration suite in its own API and worker processes
-with a fresh SQLite registry and a unique Temporal task queue. Compose
-starts `test-temporal` for these commands. This headless dev server keeps
-state in memory and has no published ports. The dashboard continues using
-its own persistent server. Keep the test server running while testing
-worker restarts. To discard test histories afterwards, run
-`docker compose --profile tools rm -s -f test-temporal`.
-
-The integration suite checks for unfinished workflows during teardown.
-To run a subset, use
-`docker compose run --rm runner tests.run_integration_suite -k test_events`.
+For a subset, use `docker compose run --rm runner tests.run_integration_suite -k test_events`.
+Keep the test server running during restart trials. After testing, discard its
+history with `docker compose --profile tools rm -s -f test-temporal`.
 
 ### Recovery, events and admission
+
+The three commands test worker crashes and retries, duplicate events and
+races, then admission under a limit of four unfinished jobs.
 
 ```sh
 docker compose run --rm runner experiments.run_failures
@@ -287,23 +268,10 @@ docker compose run --rm runner experiments.run_events
 docker compose run --rm runner experiments.run_load --reject
 ```
 
-The first command kills and restarts workers and simulates a lost publication
-acknowledgment. It also runs two uninterrupted controls with the same step
-delays as the restart trials. The second delivers duplicate and late events and races
-approval against cancellation and deadlines. It waits for a step to start
-before cancelling each latency sample. In `events_results.json`,
-`cancel_to_last_activity_latency` measures the time from HTTP receipt until
-the last agent step finishes. `cancel_receipt_latency` measures the time
-until SQLite records `CANCELLED`. Use the paired timestamps in
-`cancellation_samples` to measure the delay between these two events.
-
-The third command offers 40 jobs with an admission limit of four.
-
-The runner writes to `data/docker/report/measurements/literature_summary/`.
-A repeated experiment replaces its own files in that directory. The submitted
-report and interactive workspace keep their original data.
-
 ### Fair scheduling and FIFO
+
+Compare both policies on three matched arrival streams, then on simultaneous
+arrivals, balanced overload and an imbalanced tenant mix.
 
 ```sh
 docker compose run --rm runner experiments.run_load --both --seeds 1,2,3
@@ -312,51 +280,41 @@ docker compose run --rm runner experiments.run_load --sustained
 docker compose run --rm runner experiments.run_load --sustained-fairness
 ```
 
-The first comparison submits 1,200 jobs across six runs. Both policies
-receive the same seeded arrivals and resource limits. The remaining
-commands compare simultaneous arrivals, sustained overload and an
-imbalanced tenant mix. See [the report](report/REPORT.md#scheduling-under-a-burst)
-for the workload, sample counts and results.
-
-To update the submitted tables intentionally, review the new JSON and CSV
-files and copy the complete batches into
-`report/measurements/literature_summary/`. From the repository root,
-`python -m experiments.report_gen` rebuilds the tables and chart with
-the Python standard library. Review the surrounding analysis after
-regeneration. The generator leaves the narrative unchanged.
-
 ## Live DeepSeek review
 
-You can read the [saved review](report/measurements/literature_summary/example_summary.md)
-and [token counts](report/measurements/literature_summary/real_llm_results.json)
-offline. Running a new review **incurs API charges**.
-
-1. Complete [QuickStart](#quickstart). Store `LLM_API_KEY` in a private
-   `.env` in the repository root. Keep the key out of version control.
-2. Run one review.
+**A live run incurs API charges.** Set `LLM_API_KEY` in a private `.env` at
+the repository root. Keep the key out of version control.
 
 ```sh
 docker compose run --rm -e LLM_API_KEY runner experiments.run_real_llm
 ```
 
-If your private file is one level above the repository, use
-`docker compose --env-file ../.env run --rm -e LLM_API_KEY runner experiments.run_real_llm`
-instead. The runner sends the question and retrieved public
-arXiv evidence to DeepSeek. It allows one follow-up search, up to three
-papers per search and two attempts per step. The experiment approves the
-draft automatically and verifies that the saved text, published copy and
-approved draft match. It checks for a single registration and waits for
-the Temporal result before shutdown. The dashboard keeps its current mode.
+If the file is one level above the repository, insert `--env-file ../.env`
+after `docker compose`. The runner sends the question and public arXiv
+evidence to DeepSeek. It allows one follow-up round, three papers per round
+and two attempts per step. It approves automatically and checks the saved
+and published text against the draft, with one registration.
 
-For interactive live reviews, set `HARNESS_FORCE_MOCK=0`,
-`LLM_PROVIDER=deepseek`, `SEARCH_PROVIDER=arxiv` and `LLM_API_KEY` in
-`.env` using [the template](.env.example). Wait for active jobs to finish
-and run `docker compose up -d --wait`. Restore `HARNESS_FORCE_MOCK=1`
-and repeat the command to return to mock mode.
+For **interactive** live reviews, set `HARNESS_FORCE_MOCK=0`,
+`LLM_PROVIDER=deepseek` and `SEARCH_PROVIDER=arxiv` alongside the key
+in `.env` (see [template](.env.example)). Let active jobs finish, run
+`docker compose up -d --wait` and check `load`. Restore `HARNESS_FORCE_MOCK=1`
+and repeat to return to simulated providers.
 
-## Scope
+## Refresh the report
 
-This is a single-host teaching system. The tenant field controls scheduling.
-The API has no authentication. Keep the ports bound to loopback and use a
-trusted machine. Temporal history, the SQLite registry and saved reports
-belong to the same workspace. Keep their volumes together.
+The runner replaces its own outputs in `data/docker/report/measurements/literature_summary/`.
+The interactive workspace and [published measurements](report/measurements/literature_summary/)
+stay separate. To update the report, review the outputs and copy complete
+batches into `report/measurements/literature_summary/`.
+
+Run `python -m experiments.report_gen` from the repository root with Python
+3.10+ or use the existing image from PowerShell.
+
+```powershell
+docker compose run --rm --no-deps -v "${PWD}/report:/app/report" checks python -m experiments.report_gen
+```
+
+The generator replaces the marked tables in [REPORT.md](report/REPORT.md)
+and rebuilds `queue.svg`. Update the environment, analysis and conclusions
+separately.
