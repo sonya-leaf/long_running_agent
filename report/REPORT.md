@@ -383,26 +383,50 @@ a score.
 
 ## Six design answers
 
-1. **Where does progress survive?** Temporal stores workflow history and
-   completed results. Continue-As-New carries the current phase, evidence,
-   draft, decision, deadline and limits forward. SQLite holds the API view,
-   keys, pending sends, timings and publications. Each job has its own file.
-2. **What if a crash interrupts delivery?** SQLite commits the job or event
-   with its pending send. The relay retries under the original ID. If Temporal
-   accepts the first send, the recipient deduplicates the replay. A completion
-   Signal that fails three times also goes through the relay.
-3. **Which operations can repeat?** Timeouts and attempt limits bound repeated
-   calls. Atomic file replacement prevents partial reports. The receiver's
-   unique job key protects one logical registration while its database survives.
-4. **How do races resolve?** Temporal orders Signals, timers and results.
-   The first valid decision holds. At a step boundary, cancellation wins if
-   expiry is also visible. A successful publication already in flight wins.
-   Closed jobs stay closed.
-5. **How does the scheduler handle sustained overload?** Round robin rotates
-   among eligible tenants, oldest job first within each. Approval waits free
-   slots but count toward the unfinished-job limit. Once full, the scheduler
-   rejects new jobs with HTTP 429.
-6. **Who enforces these guarantees?** Temporal provides replay, timers, task
-   delivery and Activity retries. The application owns admission, fairness,
-   the outbox, deduplication, approval correlation, cancellation boundaries
-   and idempotent publication.
+### 1. Where is job state stored?
+
+Temporal stores workflow history, including completed Activity results.
+Continue-As-New carries the current phase, evidence, draft, decision, deadline
+and limits into the next run. SQLite stores the API view, idempotency keys,
+pending deliveries, timings and publication records. The worker saves the
+approved Markdown file on the shared data volume.
+
+### 2. What happens if a failure occurs between a state update and publication of the next event?
+
+SQLite commits each new job or deliverable event together with its pending
+send. If the API crashes before sending, the relay retries under the original
+ID. If the first send succeeds but its acknowledgment is lost, the recipient
+deduplicates the retry. After three failed attempts to notify the scheduler
+of job completion, an Activity stores the pending `job_done` notification
+in SQLite for the relay.
+
+### 3. Which operations may be repeated, and how do you limit the consequences of retries?
+
+Search and LLM calls can repeat when an Activity times out or loses its
+result. Timeouts and attempt limits bound retries, but a provider can bill
+both calls. Stable IDs let the application deduplicate submissions and events.
+Atomic file replacement prevents partial reports. The publication receiver
+uses the job ID as a unique key and rejects conflicting content.
+
+### 4. How do you resolve races between cancellation, deadline expiry, and completion?
+
+Temporal orders Signals, timers and results. The first valid approval
+decision stands. At a step boundary, cancellation takes precedence if the
+workflow also detects expiry. If a publication already in flight succeeds,
+the job finishes successfully. Later events cannot change a closed job.
+
+### 5. What ensures fairness, and what happens during sustained overload?
+
+Round robin rotates among eligible tenants and selects the oldest job
+within each tenant. Global and per-tenant caps limit concurrent work.
+Jobs awaiting approval release their slots but still count toward admission.
+Under sustained overload, the backlog grows until the unfinished-job limit
+is reached. The API then returns HTTP 429 for new submissions until capacity
+opens up. Nonpreemptive scheduling gives no fixed bound on waiting time.
+
+### 6. Which guarantees come from your chosen infrastructure, and which do you implement in application code?
+
+Temporal provides durable history, replay, timers, task delivery and Activity
+retries. The application sets retry limits and implements admission control,
+fair scheduling, the SQLite outbox, deduplication, approval correlation,
+cancellation rules and idempotent publication.
