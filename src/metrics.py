@@ -155,27 +155,6 @@ def compute_metrics(jobs: list[dict], work_by_user: dict | None = None) -> dict:
     }
 
 
-def summarize_attempts(step_attempts: dict) -> dict:
-    """A fresh search round starts at attempt one, even for the same operation."""
-
-    total = sum(len(v) for v in step_attempts.values())
-    retries = {
-        step: sum(attempt > 1 for attempt in attempts)
-        for step, attempts in step_attempts.items()
-    }
-
-    extra_calls = sum(retries.values())
-
-    return {
-        "physical_calls": total,
-        "logical_steps": total - extra_calls,
-        "extra_calls": extra_calls,
-        "repeated_steps": {
-            step: len(step_attempts[step]) for step, count in retries.items() if count
-        },
-    }
-
-
 def event_metrics(
     events: list[dict], redeliveries: int = 0, terminal_mutations: int = 0
 ) -> dict:

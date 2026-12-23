@@ -1,5 +1,6 @@
 import math
 
+from experiments.report_gen import summarize_attempts
 from src import metrics
 
 
@@ -57,7 +58,7 @@ def test_percentile():
 def test_follow_up_search_is_new_work_and_only_second_attempt_is_extra():
     attempts = {"search": [1, 1, 2], "review_papers": [1, 1]}
 
-    summary = metrics.summarize_attempts(attempts)
+    summary = summarize_attempts(attempts)
 
     assert summary == {
         "physical_calls": 5,

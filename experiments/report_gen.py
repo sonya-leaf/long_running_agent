@@ -3,7 +3,7 @@ import json
 import math
 from datetime import datetime, timezone
 from pathlib import Path
-from statistics import mean
+from statistics import mean, median
 
 REPORT = Path(__file__).resolve().parents[1] / "report" / "REPORT.md"
 MEASUREMENTS = REPORT.parent / "measurements" / "literature_summary"
@@ -26,80 +26,72 @@ def _table(headers, rows) -> str:
     return "\n".join([line(headers), line(["---"] * len(headers)), *map(line, rows)])
 
 
-def failures_table() -> str:
-    data = load_results("failures")
-    labels = [
-        ("Baseline", "baseline_no_failure"),
-        ("Transient failure", "transient_retry_success"),
-        ("Retry limit", "transient_exhausted"),
-        ("Permanent error", "permanent"),
-        ("Lost publication ACK", "lost_ack"),
-        ("Restart during approval", "final"),
-        ("Restart during planning", "final"),
-        ("Step limit", "max_steps_exhausted"),
-        ("Restart after planning", "final"),
-        ("Changed worker settings", "config_snapshot_replay"),
-    ]
-    rows = []
+def summarize_attempts(step_attempts: dict) -> dict:
+    """A fresh search round starts at attempt one, even for the same operation."""
 
-    for i, (name, suffix) in enumerate(labels):
-        job = data[f"S{i}_{suffix}"]
+    total = sum(len(v) for v in step_attempts.values())
+    retries = {
+        step: sum(attempt > 1 for attempt in attempts)
+        for step, attempts in step_attempts.items()
+    }
 
-        attempts = job["attempts"]
+    extra_calls = sum(retries.values())
 
-        repeated = [
-            f"{step} ×{len(seq)}"
-            for step, seq in attempts.items()
-            if any(attempt > 1 for attempt in seq)
-        ]
+    return {
+        "physical_calls": total,
+        "logical_steps": total - extra_calls,
+        "extra_calls": extra_calls,
+        "repeated_steps": {
+            step: len(step_attempts[step]) for step, count in retries.items() if count
+        },
+    }
 
-        rows.append(
-            (
-                f"S{i} {name}",
-                job["state"],
-                f"{job['completion_seconds']:.2f}",
-                sum(len(seq) for seq in attempts.values()),
-                len(job["finished_steps"]),
-                ", ".join(repeated) or "—",
-                job["publications"],
-            )
-        )
 
-    controls = load_results("controls")
-
-    controls["S5"] = data["S0_baseline_no_failure"]
-
-    comparison = []
+def recovery_tables() -> str:
+    blocks = load_results("controls")["blocks"]
+    totals = []
     timing = []
 
-    for key in (
-        "S5_restart_between_steps",
-        "S6_restart_during_call",
-        "S8_recovery_between_steps",
+    for case, label in (
+        ("S0", "No crash"),
+        ("S6", "During planning"),
+        ("S8", "After planning"),
+        ("S5", "Awaiting approval"),
     ):
-        case = key[:2]
-        baseline = controls[case]["completion_seconds"]
-        interrupted = data[f"{case}_final"]["completion_seconds"]
-        record = data[key]
-        seconds = record["recovery"]
+        jobs = [block[case] for block in blocks]
+        durations = [job["completion_seconds"] for job in jobs]
+        differences = [
+            block[case]["completion_seconds"] - block["S0"]["completion_seconds"]
+            for block in blocks
+        ]
+        calls = [summarize_attempts(job["attempts"]) for job in jobs]
 
-        comparison.append(
+        totals.append(
             (
-                case,
-                f"{baseline:.3f}",
-                f"{interrupted:.3f}",
-                f"{interrupted - baseline:+.3f}",
+                f"{case} {label}",
+                f"{median(durations):.2f}",
+                f"{median(differences):+.2f}" if case != "S0" else "—",
+                sum(call["physical_calls"] for call in calls),
+                sum(len(job["finished_steps"]) for job in jobs),
+                sum(call["extra_calls"] for call in calls),
+                sum(job["publications"] for job in jobs),
             )
         )
+
+        if case == "S0":
+            continue
+
+        times = [job["recovery"] for job in jobs]
+        latencies = [t["ready_to_first_activity_s"] for t in times]
 
         timing.append(
             (
-                key[:2],
-                seconds["kill_to_ready_s"],
-                seconds["ready_to_first_activity_s"],
-                seconds["ready_to_waiting_s"],
-                seconds["ready_to_complete_s"],
-                record["recovery_summary"]["extra_calls"],
+                case,
+                f"{median(t['kill_to_ready_s'] for t in times):.2f}",
+                f"{median(latencies):.2f}",
+                f"{min(latencies):.2f}–{max(latencies):.2f}",
+                f"{median(t['ready_to_waiting_s'] for t in times):.2f}",
+                f"{median(t['ready_to_complete_s'] for t in times):.2f}",
             )
         )
 
@@ -107,42 +99,75 @@ def failures_table() -> str:
         [
             _table(
                 [
-                    "Scenario",
-                    "Outcome",
-                    "Total s",
-                    "Started",
-                    "Finished",
-                    "Retried step · attempts",
+                    "Interruption",
+                    "Median total (s)",
+                    "Median paired Δ (s)",
+                    "Starts",
+                    "Finishes",
+                    "Retries",
                     "Publications",
                 ],
-                rows,
+                totals,
             ),
-            "Started counts physical attempts recorded before the call. Finished "
-            "includes successful and failed returns. A worker kill can leave an "
-            "attempt without a duration. S5 compares the SHA-256 digests of the "
-            "draft before shutdown, the copy read during the outage and the "
-            "published report. All three match.",
-            "S5, S6 and S8 have controls with matching delays. S5 "
-            "uses S0. The [additional controls](measurements/literature_summary/"
-            "controls_results.json) retain the long steps in S6 and the "
-            "five-second pause in S8. Each comparison uses one job per condition.",
-            _table(
-                ["Run", "Uninterrupted s", "Restarted s", "Difference s"], comparison
-            ),
-            "Recovery times in seconds. The S5 kill-to-ready interval includes "
-            "the offline read. Only a live query counts as recovery.",
+            "Restart intervals in seconds. Each column gives the median except "
+            "the range, which shows the shortest and longest observed latencies.",
             _table(
                 [
                     "Run",
                     "Kill → ready",
                     "Ready → first step",
-                    "Ready → waiting",
+                    "First-step range",
+                    "Ready → observed wait",
                     "Ready → terminal",
-                    "Extra calls",
                 ],
                 timing,
             ),
         ]
+    )
+
+
+def failures_table() -> str:
+    data = load_results("failures")
+    labels = {
+        "S1_transient_retry_success": "S1 Transient failure",
+        "S2_transient_exhausted": "S2 Retry limit",
+        "S3_permanent": "S3 Permanent error",
+        "S4_lost_ack": "S4 Lost publication ACK",
+        "S7_max_steps_exhausted": "S7 Step limit",
+        "S9_config_snapshot_replay": "S9 Changed worker settings",
+    }
+    rows = []
+
+    for key, name in labels.items():
+        job = data[key]
+        calls = summarize_attempts(job["attempts"])
+        repeated = [
+            f"{step} ×{count}" for step, count in calls["repeated_steps"].items()
+        ]
+
+        rows.append(
+            (
+                name,
+                job["state"],
+                f"{job['completion_seconds']:.2f}",
+                calls["physical_calls"],
+                len(job["finished_steps"]),
+                ", ".join(repeated) or "—",
+                job["publications"],
+            )
+        )
+
+    return _table(
+        [
+            "Scenario",
+            "Outcome",
+            "Total (s)",
+            "Starts",
+            "Finishes",
+            "Retried step · attempts",
+            "Publications",
+        ],
+        rows,
     )
 
 
@@ -220,9 +245,7 @@ def policy_effect(runs: dict) -> str:
         )
 
     def change(metric):
-        fifo, fair = (
-            mean(run["overall"][metric] for run in runs[p]) for p in POLICIES
-        )
+        fifo, fair = (mean(run["overall"][metric] for run in runs[p]) for p in POLICIES)
 
         return f"{fair / fifo - 1:+.1%}"
 
@@ -620,7 +643,8 @@ def queue_chart() -> str:
 
 def build(text: str) -> str:
     sections = {
-        "recovery": failures_table,
+        "recovery": recovery_tables,
+        "faults": failures_table,
         "events": events_table,
         "burst": load_tables,
         "overload": overload_table,

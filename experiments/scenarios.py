@@ -53,28 +53,6 @@ class ActivityLog:
 
         raise TimeoutError(f"No activity for {job} after {after}")
 
-    def wait_for_pause(
-        self, job: str, stable: float = 1.5, timeout: float = 60
-    ) -> dict:
-        """Observe the quiet interval between planning and scheduling search."""
-
-        until = time.monotonic() + timeout
-        last = {}
-        last_change = time.monotonic()
-
-        while time.monotonic() < until:
-            steps = self.attempts(job)
-
-            if steps != last:
-                last = steps
-                last_change = time.monotonic()
-            elif "plan_search" in steps and time.monotonic() - last_change >= stable:
-                return steps
-
-            time.sleep(0.1)
-
-        raise TimeoutError(f"{job} did not pause after planning")
-
     def recovery(
         self, job: str, killed: float, ready: float, waiting: float, terminal: float
     ) -> dict:

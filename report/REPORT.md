@@ -1,6 +1,6 @@
 # Fieldnotes reliability and scheduling
 
-22 December 2026 (Moscow, UTC+3) · [Run instructions](../README.md#test-and-reproduce) · [Measurements and definitions](measurements/literature_summary/README.md) · [Table and chart generator](../experiments/report_gen.py)
+22–24 December 2026 (Moscow, UTC+3) · [Run instructions](../README.md#test-and-reproduce) · [Measurements and definitions](measurements/literature_summary/README.md) · [Table and chart generator](../experiments/report_gen.py)
 
 ## Environment and method
 
@@ -12,7 +12,8 @@
 | Temporal | CLI 1.10.1, dev server 1.32.2, Python SDK 1.36.1 |
 | Build | [Dockerfile](../Dockerfile), [Compose services](../docker-compose.yml), [pinned packages](../requirements.txt) |
 
-The series starts with a fresh build and empty volumes. The runner isolates
+The recovery measurements date from 23–24 December. The other results
+come from the 22 December run with empty volumes. The runner isolates
 each suite with its own API and worker processes, SQLite registry and Temporal
 task queue. Each load run uses a fresh scheduler. The in-memory `test-temporal`
 server stays up during worker restarts. These trials cover worker loss only.
@@ -32,76 +33,98 @@ observations. Calculations use unrounded values where available.
 
 ## Recovery and idempotency
 
-The [fault driver](../experiments/run_failures.py) injects failures at specific
-steps or kills the worker. It compares each workflow result with the final
-API status. Total time runs from job creation to the terminal transition.
-The replacement worker signals readiness just before polling. The next
-logged Activity marks the resumption of work.
+The [fault driver](../experiments/run_failures.py) checks that Temporal and
+SQLite agree on the terminal state. Total time runs from job creation to
+the persisted terminal transition. Starts count physical attempts. Finishes
+include successful and failed returns. A killed attempt can lack a finish.
+
+### How does the interruption point affect recovery?
+
+Each of four [blocks](measurements/literature_summary/controls_results.json)
+contains one uninterrupted job and three jobs with one worker kill each.
+The order rotates so each case occupies each position once. Jobs run serially,
+each with a fresh queue and registry.
+
+All 16 jobs use the same request, one search round, a 3 s delay on each of
+six timed steps and a 5 s Temporal timer after planning. Each attempt has
+a 10 s timeout. The policy allows three attempts with 1 s and 2 s backoffs.
+The driver waits 0.5 s after detecting the target phase, kills the worker,
+reads the local snapshot and starts a replacement. It approves automatically
+once a live query and the registry confirm the wait and the slot is free.
+
+For each restart, we subtract the uninterrupted job time in the same block,
+then take the median of those four differences. Counts are totals across
+four jobs per row. Recovery latency runs from the replacement worker's
+readiness signal just before polling to the first logged agent Activity.
 
 <!-- AUTO-TABLES:recovery:START -->
 
-| Scenario | Outcome | Total s | Started | Finished | Retried step · attempts | Publications |
+| Interruption | Median total (s) | Median paired Δ (s) | Starts | Finishes | Retries | Publications |
 | --- | --- | --- | --- | --- | --- | --- |
-| S0 Baseline | SUCCEEDED | 2.87 | 7 | 7 | — | 1 |
-| S1 Transient failure | SUCCEEDED | 3.93 | 8 | 8 | publish ×2 | 1 |
-| S2 Retry limit | FAILED | 1.64 | 3 | 3 | search ×2 | 0 |
-| S3 Permanent error | FAILED | 1.01 | 3 | 3 | — | 0 |
-| S4 Lost publication ACK | SUCCEEDED | 4.33 | 8 | 8 | publish ×2 | 1 |
-| S5 Restart during approval | SUCCEEDED | 13.25 | 7 | 7 | — | 1 |
-| S6 Restart during planning | SUCCEEDED | 29.55 | 8 | 7 | plan_search ×2 | 1 |
-| S7 Step limit | FAILED | 1.45 | 3 | 3 | — | 0 |
-| S8 Restart after planning | SUCCEEDED | 18.00 | 7 | 7 | — | 1 |
-| S9 Changed worker settings | FAILED | 12.45 | 4 | 3 | plan_search ×2 | 0 |
+| S0 No crash | 23.58 | — | 28 | 28 | 0 | 4 |
+| S6 During planning | 34.67 | +11.08 | 32 | 28 | 4 | 4 |
+| S8 After planning | 33.65 | +10.05 | 28 | 28 | 0 | 4 |
+| S5 Awaiting approval | 34.77 | +11.20 | 28 | 28 | 0 | 4 |
 
-Started counts physical attempts recorded before the call. Finished includes successful and failed returns. A worker kill can leave an attempt without a duration. S5 compares the SHA-256 digests of the draft before shutdown, the copy read during the outage and the published report. All three match.
+Restart intervals in seconds. Each column gives the median except the range, which shows the shortest and longest observed latencies.
 
-S5, S6 and S8 have controls with matching delays. S5 uses S0. The [additional controls](measurements/literature_summary/controls_results.json) retain the long steps in S6 and the five-second pause in S8. Each comparison uses one job per condition.
-
-| Run | Uninterrupted s | Restarted s | Difference s |
-| --- | --- | --- | --- |
-| S5 | 2.873 | 13.251 | +10.378 |
-| S6 | 18.439 | 29.549 | +11.110 |
-| S8 | 7.810 | 18.004 | +10.194 |
-
-Recovery times in seconds. The S5 kill-to-ready interval includes the offline read. Only a live query counts as recovery.
-
-| Run | Kill → ready | Ready → first step | Ready → waiting | Ready → terminal | Extra calls |
+| Run | Kill → ready | Ready → first step | First-step range | Ready → observed wait | Ready → terminal |
 | --- | --- | --- | --- | --- | --- |
-| S5 | 5.99 | 4.4 | 4.23 | 5.34 | 0 |
-| S6 | 1.99 | 8.68 | 23.96 | 27.11 | 1 |
-| S8 | 1.96 | 11.94 | 13.72 | 14.32 | 0 |
+| S6 | 2.58 | 7.89 | 7.57–8.24 | 28.23 | 31.34 |
+| S8 | 2.13 | 12.45 | 12.27–12.53 | 24.77 | 27.91 |
+| S5 | 2.30 | 8.52 | 8.49–8.61 | 8.44 | 11.57 |
 
 <!-- AUTO-TABLES:recovery:END -->
 
-### What repeats after a failure?
+### What delays recovery?
+
+- **S6, during planning.** The first attempt starts but never records a
+  result. Temporal waits for the timeout and retry delay. Planning starts
+  twice in each run. Every subsequent step starts once.
+- **S8, after planning.** The replacement reuses the plan. Search starts
+  without an external signal. The 12.45 s median is the longest delay to
+  the next step despite zero retries. The 5 s timer accounts for only part
+  of it. The logs do not separate scheduling, polling and replay time.
+- **S5, awaiting approval.** The worker restores the same approval ID. The
+  first new step, `save_report`, follows automatic approval. The interval
+  includes the driver's checks, approval delivery and slot acquisition.
+  In every run the SQLite draft read during the outage, the draft read
+  after restart and the published report have identical SHA-256 digests.
+
+All 16 jobs produce the same review and register it once per job. Only interrupted planning
+adds a call. The mock provider consumes no paid tokens. A live provider
+can finish a request even when its response is lost and charge for both
+attempts. Four observations per case describe these runs only. They do
+not establish a tail latency or isolate the cost of replay.
+
+### Retry and budget checks
+
+Each [fault case](measurements/literature_summary/failures_results.json)
+uses one short job to test a specific failure policy.
+
+<!-- AUTO-TABLES:faults:START -->
+
+| Scenario | Outcome | Total (s) | Starts | Finishes | Retried step · attempts | Publications |
+| --- | --- | --- | --- | --- | --- | --- |
+| S1 Transient failure | SUCCEEDED | 3.88 | 8 | 8 | publish ×2 | 1 |
+| S2 Retry limit | FAILED | 1.56 | 3 | 3 | search ×2 | 0 |
+| S3 Permanent error | FAILED | 1.05 | 3 | 3 | — | 0 |
+| S4 Lost publication ACK | SUCCEEDED | 4.37 | 8 | 8 | publish ×2 | 1 |
+| S7 Step limit | FAILED | 1.39 | 3 | 3 | — | 0 |
+| S9 Changed worker settings | FAILED | 12.47 | 4 | 3 | plan_search ×2 | 0 |
+
+<!-- AUTO-TABLES:faults:END -->
 
 - **S1 and S4** both retry publication. In S1 the first attempt fails before
   the receiver commits. In S4 the receiver commits before the acknowledgment
   is lost and returns the existing registration on retry. Neither case
   produces a duplicate publication.
-- **S2 and S3** distinguish retry exhaustion from permanent failure. The suite
-  normally allows three attempts of 10 s each with exponential backoff starting
-  at 1 s. S2 configures five transient search failures but stops at its lower
+- **S2 and S3** distinguish retry exhaustion from permanent failure. S2 configures five transient search failures but stops at its lower
   cap of two attempts and reports exhausted retries. S3 stops on the first
   permanent review error.
 - **S7 and S9** stop after three logical steps. In S9 the replacement worker
   has a limit of four. The workflow retains its original limit and counts
   both planning attempts as one step.
-
-### What delays recovery?
-
-| Trial | What the replacement worker observes |
-| --- | --- |
-| S5, waiting | The job releases its slot before the worker stops. A live query returns the pending approval. The driver approves the draft before the first new step. |
-| S6, planning | The log shows a start for the first attempt but no finish. Planning resumes after the attempt timeout and retry delay. Later steps run once. |
-| S8, between steps | Temporal history contains the plan. Search resumes automatically. The five-second timer alone cannot explain the 11.94 s delay after readiness. The measurement includes scheduling and polling. |
-
-The controls use the same step delays (0.4 s short, 3 s long). One pair per
-interruption point is too small to estimate a recovery percentile.
-The [attempt logs](measurements/literature_summary/failures_results.json)
-measure extra calls. All calls use simulated providers, so recovery consumes
-no paid tokens. A live provider can complete a request even if the worker
-loses the response. In that case, a retry can incur a second charge.
 
 ## Event delivery and cancellation
 

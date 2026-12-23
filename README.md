@@ -268,6 +268,10 @@ docker compose run --rm runner experiments.run_events
 docker compose run --rm runner experiments.run_load --reject
 ```
 
+The first command runs four blocks of four long jobs, then six short fault
+checks. Each block rotates the order of the uninterrupted job and three
+worker restarts. Allow about 12 minutes for the full recovery suite.
+
 ### Fair scheduling and FIFO
 
 Compare both policies on three matched arrival streams, then on simultaneous

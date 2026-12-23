@@ -124,14 +124,14 @@ You must reproduce the following scenarios and verify the expected behavior:
 
 | Scenario | Expected behavior | Implementation and verification |
 | --- | --- | --- |
-| The worker is terminated between two steps. | Processing resumes after restart; steps with durably persisted results are not executed again. | S8 interrupts the timer between planning and search. The [attempt records](report/measurements/literature_summary/failures_results.json) show one planning attempt and one automatic search. S5 separately covers the approval wait. |
+| The worker is terminated between two steps. | Processing resumes after restart; steps with durably persisted results are not executed again. | S8 interrupts the timer between planning and search. The [attempt records](report/measurements/literature_summary/controls_results.json) show one planning attempt and one automatic search. S5 separately covers the approval wait. |
 | The worker is terminated during an LLM or tool call. | After a timeout or detection of worker loss, the step resumes according to the retry policy. You must account for an uncertain external call outcome in your report. | S6 kills the worker during simulated `plan_search`. The log shows a second attempt after restart. The [recovery analysis](report/REPORT.md#recovery-and-idempotency) explains why a real provider could charge twice. |
 | An external side effect has occurred, but no acknowledgment is received. | A retry does not create a duplicate logical publication. | S4 recorded two publication attempts, one registration and `SUCCEEDED`. The [registry tests](tests/unit/test_registry.py) check receiver idempotency. |
 | A transient error occurs repeatedly. | Bounded retries with delays are applied; once attempts are exhausted, the job reaches a terminal status with a clear explanation. | S2 configured five transient search failures. The two-attempt cap stopped search with `FAILED` and an exhaustion error. S1 recovered on retry. S3 stopped after one permanent review error. |
 
 You do not need to guarantee a single physical LLM call when a response is lost. You must distinguish repeated computation from duplicate side effects and explicitly describe the guarantees you achieved. Any exactly-once claim must be limited to the operations and system boundaries for which you have demonstrated that guarantee.
 
-> **Implementation:** `metrics.summarize_attempts` separates physical attempts, logical steps and retries in the restart scenarios. `count_publications` measures committed registrations independently. The [recovery analysis](report/REPORT.md#recovery-and-idempotency) limits the guarantee to the local receiver.
+> **Implementation:** `report_gen.summarize_attempts` separates physical attempts, logical steps and retries in the restart scenarios. `count_publications` measures committed registrations independently. The [recovery analysis](report/REPORT.md#recovery-and-idempotency) limits the guarantee to the local receiver.
 
 ### Metrics
 
@@ -143,11 +143,11 @@ You must measure:
 
 - Job completion time with and without a failure.
 
-  > **Implementation:** `_measure` in [run_failures.py](experiments/run_failures.py) measures time from job creation to its terminal transition. `report_gen.failures_table` pairs S5 with S0 and S6 and S8 with [matching uninterrupted runs](report/measurements/literature_summary/controls_results.json).
+  > **Implementation:** `_measure` in [run_failures.py](experiments/run_failures.py) measures time from job creation to its terminal transition. `report_gen.recovery_tables` pairs S5, S6 and S8 with the same S0 control in each of [four blocks](report/measurements/literature_summary/controls_results.json).
 
 - Number of repeated LLM and tool calls.
 
-  > **Implementation:** `ActivityLog.attempts` reads `correlated.log`. `metrics.summarize_attempts` counts each attempt numbered above one as extra work. A follow-up search begins at attempt one.
+  > **Implementation:** `ActivityLog.attempts` reads `correlated.log`. `report_gen.summarize_attempts` counts each attempt numbered above one as extra work. A follow-up search begins at attempt one.
 
 - Number of duplicate logical side effects.
 
@@ -155,7 +155,7 @@ You must measure:
 
 - Additional tokens consumed or calls made because of recovery; monetary cost if pricing is known.
 
-  > **Implementation:** S6 incurred one extra simulated call and no paid tokens. In the separate live run, `call_statistics` aggregated `llm_stats.jsonl`. The [provider results](report/measurements/literature_summary/real_llm_results.json) report token usage without a billed amount.
+  > **Implementation:** Each S6 run adds one simulated call and consumes no paid tokens. In the separate live run, `call_statistics` aggregated `llm_stats.jsonl`. The [provider results](report/measurements/literature_summary/real_llm_results.json) report token usage without a billed amount.
 
 ## Part 2. An Event-Driven Job Lifecycle
 

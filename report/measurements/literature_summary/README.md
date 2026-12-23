@@ -8,8 +8,8 @@ uses only the Python standard library and leaves the analysis unchanged.
 
 | File | Contents |
 | --- | --- |
-| `failures_results.json` | S0–S9 outcomes, physical attempt numbers by step, measured durations for finished attempts, persisted completion time and publication counts. S5 records the draft hashes before, during and after a worker outage. S5, S6 and S8 have separate restart timing and final records. |
-| `controls_results.json` | Uninterrupted S6 and S8 controls with matched step durations, planning pauses and attempt histories. |
+| `controls_results.json` | Four blocks in execution order. Each contains the uninterrupted control (S0) and restarts during planning (S6), after planning (S8) and at approval (S5). Records include attempt numbers, finished steps, restart intervals, publication counts and draft hashes. |
+| `failures_results.json` | Individual retry, acknowledgment and budget checks (S1–S4, S7, S9), with attempt histories, outcomes, completion times and publication counts. |
 | `events_results.json` | E1–E8 outcomes, race timing, verification of approval correlation and deadline, delivery totals and raw latency samples in seconds. |
 | `load_results.json` | FIFO and round robin on each of seeds 1, 2 and 3. Each run names its two CSV files. |
 | `rejection_results.json` | HTTP 429 responses under a four-job admission limit. |
